@@ -1,0 +1,46 @@
+name: Bug report
+description: Something gives a wrong result, an error, or a crash
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you expected, and what you got instead (paste the full error message if there is one).
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: The smallest Typst code (and a few rows of data, if needed) that shows the problem.
+      render: typ
+    validations:
+      required: true
+  - type: input
+    id: package-version
+    attributes:
+      label: Package version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: typst-version
+    attributes:
+      label: Typst version
+      description: Output of `typst --version`, or the compiler version set in the web app.
+      placeholder: "0.15.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Where do you compile?
+      options:
+        - Typst CLI
+        - typst.app web app
+        - tinymist (VS Code or another editor)
+        - Quarto
+        - Other
+    validations:
+      required: true

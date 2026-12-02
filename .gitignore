@@ -1,0 +1,10 @@
+# Rust build output
+/plugin/target/
+# built from plugin/ by `just plugin`; never edit by hand
+/src/bamboo.wasm
+# generated benchmark data
+/bench/*.csv
+# generated docs
+/docs/*.pdf
+# local package output
+/out/

@@ -1,0 +1,79 @@
+name: Tests
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      # run tests on all versions, even if one fails
+      fail-fast: false
+      matrix:
+        # add every Typst version the package supports (see `compiler` in typst.toml)
+        typst-version:
+          # the minimum version in typst.toml, exactly
+          - typst: 0.15.0
+            tytanic: 0.4
+          - typst: 0.15
+            tytanic: 0.4
+            # the docs only need to build with the latest supported version
+            doc: true
+
+    name: Test for ${{ matrix.typst-version.typst }} (Tytanic ${{ matrix.typst-version.tytanic }}${{ matrix.typst-version.doc && ', with docs' }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
+      - name: Setup Rust (version pinned in rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: plugin
+
+      - name: Lint the plugin
+        run: just lint
+
+      - name: Setup typst
+        uses: typst-community/setup-typst@v5
+        with:
+          typst-version: ${{ matrix.typst-version.typst }}
+
+      - name: Setup tytanic
+        uses: typst-community/setup-tytanic@v1
+        with:
+          tytanic-version: ${{ matrix.typst-version.tytanic }}
+
+      - name: Run test suite
+        run: just test
+
+      - name: Check plugin size budget (1 MB)
+        run: test "$(wc -c < src/bamboo.wasm)" -le 1000000
+
+      - name: Archive test results
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: typst-${{ matrix.typst-version.typst }}-test-results
+          path: |
+            tests/**/diff/*.png
+            tests/**/out/*.png
+            tests/**/ref/*.png
+          retention-days: 5
+
+      - name: Build docs
+        if: ${{ matrix.typst-version.doc }}
+        run: just doc

@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a new function, option or integration
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task or report you're working on, and what's hard about it today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed usage
+      description: How you'd like to write it. Code is welcome even if it's only a sketch.
+      render: typ
+  - type: input
+    id: equivalent
+    attributes:
+      label: Equivalent elsewhere
+      description: The same feature in pandas, polars, dplyr or similar, if there is one.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you've considered

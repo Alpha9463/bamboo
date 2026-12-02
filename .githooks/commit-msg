@@ -1,0 +1,43 @@
+#!/bin/sh
+# Checks a commit message against the rules in CONTRIBUTING.md.
+# Enable locally with `just hooks`. CI runs it with STRICT=1 on every pull request
+# commit and on the pull request title (which becomes the header when squash-merging).
+msg_file="$1"
+
+if [ "${STRICT:-0}" = 1 ]; then
+  # CI reads the stored message (no comment or scissors-line stripping).
+  raw() { cat "$msg_file"; }
+else
+  # Locally, read what git will store from an editor: the diff after the scissors
+  # line (`git commit -v`) and comment lines are dropped. Known limit: with `-m`,
+  # git keeps lines starting with `#`, so CI (not this hook) checks those.
+  raw() { sed '/^# -* >8 -*$/,$d' "$msg_file" | grep -v '^#'; }
+fi
+# CR and trailing whitespace removed, leading blank lines skipped, as git does.
+line() { raw | tr -d '\r' | sed 's/[[:space:]]*$//' | sed '/./,$!d' | sed -n "${1}p"; }
+header=$(line 1)
+second=$(line 2)
+
+fail() {
+  echo "commit-msg: $1 (see CONTRIBUTING.md)" >&2
+  echo "  got: $header" >&2
+  exit 1
+}
+
+case "$header" in
+  # merge commits written by git or GitHub
+  "Merge branch '"*|"Merge pull request #"*|"Merge remote-tracking branch '"*) exit 0 ;;
+  # `git commit --fixup/--squash`, to be squashed before merging
+  "fixup! "*|"squash! "*|"amend! "*) [ "${STRICT:-0}" = 1 ] && fail "squash fixup commits before merging"; exit 0 ;;
+esac
+
+types='feat|fix|docs|test|perf|refactor|build|ci|chore|revert'
+printf '%s\n' "$header" | grep -Eq "^($types)(\([a-z0-9-]+\))?!?: ([^ .]|[^ ].*[^.])$" ||
+  fail "header must look like 'type(scope): summary' with no trailing period; types: $(echo "$types" | tr '|' ' ')"
+
+# characters, not bytes (`${#var}` counts bytes in some shells)
+len=$(printf '%s' "$header" | LC_ALL=C.UTF-8 wc -m | tr -d ' ')
+[ "$len" -le 72 ] || fail "header is $len characters; keep it to 72 or fewer"
+
+[ -z "$second" ] || fail "leave a blank line between the header and the body"
+exit 0

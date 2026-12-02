@@ -1,0 +1,49 @@
+name: Conventions
+on:
+  pull_request:
+    branches: [ main ]
+    # `edited` re-runs the title check when the pull request title changes
+    types: [ opened, synchronize, reopened, edited ]
+
+permissions:
+  contents: read
+
+jobs:
+  conventions:
+    name: Branch name and commit messages follow CONTRIBUTING.md
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check the branch name
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          printf '%s\n' "$BRANCH" | grep -Eq '^(feat|fix|docs|test|perf|refactor|build|ci|chore|revert)/[a-z0-9]+(-[a-z0-9]+)*$' || {
+            echo "branch '$BRANCH' should look like 'feat/short-description' (see CONTRIBUTING.md)"; exit 1; }
+
+      - name: Check the pull request title and every commit message
+        env:
+          BASE: origin/${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          # use the base branch's checker, so a pull request can't accidentally loosen
+          # its own check (a deliberate change to this workflow still shows in review)
+          if git show "$BASE:.githooks/commit-msg" > "$RUNNER_TEMP/commit-msg" 2>/dev/null; then
+            checker="$RUNNER_TEMP/commit-msg"
+          else
+            checker=.githooks/commit-msg
+          fi
+          # the title becomes the header when squash-merging
+          printf '%s\n' "$TITLE" > "$RUNNER_TEMP/msg"
+          STRICT=1 sh "$checker" "$RUNNER_TEMP/msg" || { echo "in the pull request title"; exit 1; }
+          git rev-list "$BASE..$HEAD_SHA" > "$RUNNER_TEMP/shas"
+          test -s "$RUNNER_TEMP/shas" || { echo "no commits found to check"; exit 1; }
+          while read -r sha; do
+            git log -1 --format=%B "$sha" > "$RUNNER_TEMP/msg"
+            STRICT=1 sh "$checker" "$RUNNER_TEMP/msg" || { echo "in commit $sha"; exit 1; }
+          done < "$RUNNER_TEMP/shas"
