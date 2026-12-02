@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./thumbnail-dark.svg">
-  <img src="./thumbnail-light.svg" alt="bamboo">
+  <img src="./thumbnail-light.svg" alt="The word bamboo above a table of sales grouped by region, with the number of orders, total units and average price for each region">
 </picture>
 
 Typed data frames for Typst: load CSV data with real types, filter, sort, group and join it,
@@ -53,7 +53,7 @@ The [manual](docs/manual.pdf) documents every function with examples (on GitHub,
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the test workflow, and commit and branch rules.
+See [CONTRIBUTING.md](https://github.com/Alpha9463/bamboo/blob/v0.1.0/CONTRIBUTING.md) for setup, the test workflow, and commit and branch rules.
 
 ## License
 
