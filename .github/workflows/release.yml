@@ -107,11 +107,17 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           pattern: ${{ needs.build.outputs.pkg-id }}
+          # v5+ unpacks a single matching artifact straight into `path` (default: the
+          # workspace), so name the folder the later steps read from
+          path: ${{ needs.build.outputs.pkg-id }}
 
       - name: Add artifacts to release
         uses: ncipollo/release-action@v1
         with:
           artifacts: ${{ needs.build.outputs.pkg-id }}/*
+          # fail the job if no files match (the release is created first), and let a re-run update it
+          artifactErrorsFailBuild: true
+          allowUpdates: true
 
   publish:
     name: Publish to a registry fork
@@ -133,6 +139,9 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           pattern: ${{ needs.build.outputs.pkg-id }}
+          # v5+ unpacks a single matching artifact straight into `path` (default: the
+          # workspace), so name the folder the later steps read from
+          path: ${{ needs.build.outputs.pkg-id }}
 
       - name: Commit package release
         env:
@@ -161,8 +170,10 @@ jobs:
           cd package-registry
           git remote add fork "${REGISTRY_FORGE}/${REGISTRY_FORK}"
 
-          echo "NOTE: if the following command fails with"
-          echo '  "refusing to allow a Personal Access Token to create or update workflow'
-          echo '  `.github/workflows/deploy.yml` without `workflow` scope"'
-          echo "then you need to bring your fork's main branch up to date with the registry repo"
+          cat <<'NOTE'
+          NOTE: if the following command fails with
+            "refusing to allow a Personal Access Token to create or update workflow
+            `.github/workflows/deploy.yml` without `workflow` scope"
+          then you need to bring your fork's main branch up to date with the registry repo
+          NOTE
           git push --force --set-upstream fork "${PKG_ID}"
