@@ -2,6 +2,7 @@
 // several names (`filter`, `sort`, `table`) would shadow Typst built-ins if imported with `*`.
 #import "frame.typ": is-frame, from-cols, from-rows, names, schema, nrow, col, rows
 #import "load.typ": read-csv
-#import "verbs.typ": pipe, select, drop, rename, filter, mutate, sort, head, tail, group-by, join
+#import "verbs.typ": pipe, select, drop, rename, filter, mutate, sort, head, tail, group-by, pivot, join
 #import "agg.typ": count, sum, mean, median, quantile, var, sd, min, max, n-unique, first, last, agg
 #import "output.typ": table, cols
+#import "stats.typ": describe, corr, ols, hist, box-stats

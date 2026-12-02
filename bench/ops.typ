@@ -15,6 +15,12 @@
   else if op == "group-large" { bb.group-by(t, "note", n: bb.count(), total: bb.sum("price")) }
   else if op == "join-lookup" { bb.join(t, regions, on: "region", how: "left") }
   else if op == "join-1to1" { bb.join(t, bb.select(t, "id", "score"), on: "id") }
+  else if op == "pivot" { bb.pivot(t, "region", columns: "city", value: bb.sum("price")) }
+  else if op == "describe" { bb.describe(t) }
+  else if op == "corr" { bb.corr(t) }
+  else if op == "ols" { bb.ols(t, "score", "price", "qty", "units").summary }
+  else if op == "hist" { bb.hist(t, "price", bins: 30) }
+  else if op == "box-stats" { let b = bb.box-stats(t, "price", by: "region"); bb.from-cols((n: b.values().map(v => v.median))) }
   else { panic("unknown op " + op) }
 }
 

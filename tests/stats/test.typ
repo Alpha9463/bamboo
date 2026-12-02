@@ -1,0 +1,144 @@
+#import "/src/lib.typ" as bb
+
+#let close(a, b, tol: 1e-9) = assert(calc.abs(a - b) <= tol * calc.max(1, calc.abs(b)), message: repr(a) + " != " + repr(b))
+#let t = bb.from-cols((
+  x: (1, 2, 3, 4, 5, 6),
+  x2: (2, 1, 4, 3, 6, 5),
+  y: (2.1, 3.9, 6.2, 7.8, 10.1, 12.2),
+  g: ("a", "a", "b", "b", "b", none),
+))
+
+// describe: one row per column; number statistics match NumPy (ddof 1, linear quantiles).
+#let d = bb.describe(t)
+#assert.eq(bb.col(d, "column"), ("x", "x2", "y", "g"))
+#assert.eq(bb.col(d, "type"), ("int", "int", "float", "str"))
+#assert.eq(bb.col(d, "missing"), (0, 0, 0, 1))
+#assert.eq(bb.col(d, "unique"), (6, 6, 6, 2))
+#let dy = bb.rows(d).at(2)
+#close(dy.mean, 7.05)
+#close(dy.sd, 3.782459517298235)
+#close(dy.q1, 4.475)
+#close(dy.median, 7.0)
+#close(dy.q3, 9.525)
+#assert.eq((dy.min, dy.max), (2.1, 12.2))
+#assert.eq(bb.rows(d).at(3).mean, none)
+#assert.eq(bb.nrow(bb.describe(t, "y")), 1)
+#assert.eq(bb.pipe(t, bb.describe("x")).n, bb.describe(t, "x").n)
+#assert.eq(bb.schema(bb.describe(bb.from-cols((s: ("a",))))).mean, float)
+
+// corr matches NumPy; pairs use complete rows; constant columns give none.
+#let c = bb.corr(t)
+#assert.eq(bb.names(c), ("column", "x", "x2", "y"))
+#close(bb.col(c, "x").at(1), 0.8285714285714287)
+#close(bb.col(c, "y").at(0), 0.9991049324808178)
+#close(bb.col(c, "y").at(1), 0.8436572060693752)
+#assert.eq(bb.col(c, "x").at(0), 1.0)
+#let cm = bb.corr(bb.from-cols((a: (1, 2, none, 4), b: (2, 4, 5, 8), k: (1, 1, 1, 1))))
+#close(bb.col(cm, "a").at(1), 1.0)
+#assert.eq(bb.col(cm, "k"), (none, none, none))
+#assert(catch(() => bb.corr(t, "g")).contains("bamboo.corr: column \"g\" has type str"))
+
+// ols matches NumPy's least squares.
+#let fit = bb.ols(t, "y", "x", "x2")
+#close(fit.coef.intercept, -0.08124999999999931)
+#close(fit.coef.x, 1.9354166666666668)
+#close(fit.coef.x2, 0.10208333333333379)
+#let se = bb.col(fit.summary, "std-error")
+#close(se.at(0), 0.1483659062238678)
+#close(se.at(1), 0.06560570704059425)
+#close(fit.r2, 0.999009808718343)
+#close(fit.adj-r2, 0.9983496811972383)
+#close(fit.sigma, 0.15365907428821446)
+#assert.eq(fit.n, 6)
+#assert.eq(bb.names(fit.summary), ("term", "estimate", "std-error", "t-value"))
+// Rows with a missing value are left out; no intercept fits through the origin.
+#let fm = bb.ols(bb.from-cols((y: (2, 4, none, 8.5), x: (1, 2, 3, 4))), "y", "x", intercept: false)
+#assert.eq((fm.n, fm.coef.keys()), (3, ("x",)))
+// Predictors on very different scales are not mistaken for collinear ones.
+#let tiny = bb.from-cols((y: (1.0, 2.1, 2.9, 4.2), x: (1e-6, 2e-6, 3e-6, 4e-6)))
+#close(bb.ols(tiny, "y", "x").coef.x, 1.04e6, tol: 1e-6)
+#assert(catch(() => bb.ols(bb.mutate(t, z: r => r.x * 2), "y", "x", "z")).contains("collinear"))
+#assert(catch(() => bb.ols(bb.head(t, 2), "y", "x", "x2")).contains("more complete rows (2) than terms (3)"))
+#assert(catch(() => bb.ols(t, "y", "y")).contains("listed twice"))
+
+// hist: equal-width bins over the range, or explicit edges; the last bin includes its end.
+#let h = bb.hist(t, "x", bins: 5)
+#assert.eq(bb.col(h, "count"), (1, 1, 1, 1, 2))
+#assert.eq(bb.col(h, "start").first(), 1.0)
+#assert.eq(bb.col(h, "end").last(), 6.0)
+#let he = bb.hist(t, "y", bins: (0, 5, 10, 15))
+#assert.eq(bb.col(he, "count"), (2, 2, 2))
+#assert.eq(bb.col(bb.hist(t, "x", bins: (2, 4)), "count"), (3,)) // outside values not counted
+#let hc = bb.hist(bb.from-cols((v: (3, 3))), "v", bins: 4) // a constant column spans value ± 0.5
+#assert.eq((bb.col(hc, "count"), bb.col(hc, "start").first(), bb.col(hc, "end").last()), ((0, 0, 2, 0), 2.5, 3.5))
+#assert.eq(bb.nrow(bb.hist(bb.from-cols((v: (none,))), "v")), 0)
+#assert.eq(bb.pipe(t, bb.hist("x", bins: 2)).n, 2)
+#assert(catch(() => bb.hist(t, "x", bins: (3, 1))).contains("strictly increasing"))
+
+// box-stats: Lilaq's keys, type-7 quartiles, Tukey whiskers.
+#let b = bb.box-stats(bb.from-cols((v: (1, 2, 3, 4, 100, none))), "v")
+#assert.eq(b.keys().sorted(), ("mean", "median", "outliers", "q1", "q3", "whisker-high", "whisker-low"))
+#assert.eq((b.q1, b.median, b.q3, b.whisker-low, b.whisker-high, b.outliers, b.mean), (2.0, 3.0, 4.0, 1.0, 4.0, (100.0,), 22.0))
+#let bg = bb.box-stats(t, "y", by: "g")
+#assert.eq(bg.keys(), ("a", "b")) // missing groups left out, labels sorted
+#assert.eq(bg.b.median, 7.8)
+#assert(catch(() => bb.box-stats(bb.from-cols((v: (none,))), "v")).contains("has no values"))
+
+// Whiskers never end inside the box (matplotlib gives the same values).
+#let bw = bb.box-stats(bb.from-cols((v: (0, 10, 10, 10))), "v")
+#assert.eq((bw.q1, bw.whisker-low, bw.outliers), (7.5, 7.5, (0.0,)))
+#assert.eq(bb.box-stats(bb.from-cols((v: (1, 1, 4, 25))), "v").whisker-high, 9.25)
+#assert.eq(bb.box-stats(bb.from-cols((v: (0, 10))), "v", whisker: 0).whisker-low, 2.5)
+// Group labels from bools and content; empty columns fail with or without `by`.
+#assert.eq(bb.box-stats(bb.from-cols((v: (1, 2, 3, 4), g: (true, false, true, false))), "v", by: "g").keys(), ("false", "true"))
+#assert.eq(bb.box-stats(bb.from-cols((v: (1, 2), g: ([*x*], [y]))), "v", by: "g").keys(), ("x", "y"))
+#assert(catch(() => bb.box-stats(bb.from-cols((v: (none,), g: ("a",))), "v", by: "g")).contains("has no values"))
+#assert(catch(() => bb.box-stats(t, "y", whisker: float.nan)).contains("whisker must be"))
+// Infinities are rejected with a clear message.
+#let inf = bb.from-cols((a: (1.0, float.inf, 2.0), b: (1.0, 2.0, 3.0)))
+#for f in (() => bb.corr(inf), () => bb.ols(inf, "b", "a"), () => bb.hist(inf, "a"), () => bb.describe(inf), () => bb.box-stats(inf, "a")) {
+  assert(catch(f).contains("contains float.inf; statistics need finite numbers"), message: catch(f))
+}
+#assert(catch(() => bb.hist(t, "x", bins: (0, float.nan))).contains("finite numbers"))
+#assert.eq(bb.col(bb.hist(bb.from-cols((v: (1e308, -1e308))), "v", bins: 2), "count"), (1, 1))
+// Name clashes and duplicates.
+#assert(catch(() => bb.corr(bb.from-cols((column: (1, 2, 3), x: (2, 1, 3))))).contains("clashes with the label column"))
+#assert(catch(() => bb.corr(t, "x", "x")).contains("listed twice"))
+#assert(catch(() => bb.describe(t, "x", "x")).contains("listed twice"))
+// Near-collinear but valid predictors still fit; fixed column types.
+#let near = bb.from-cols((y: (1.0, 2.0, 2.5, 4.0, 5.5), x: (1, 2, 3, 4, 5), z: (1.00001, 2.0, 3.00002, 4.0, 5.00001)))
+#assert.eq(bb.ols(near, "y", "x", "z").n, 5)
+#let perfect = bb.ols(bb.from-cols((y: (1, 2, 3), x: (1, 2, 3))), "y", "x")
+#assert.eq(bb.schema(perfect.summary).at("t-value"), float)
+#assert.eq(bb.schema(bb.describe(bb.from-cols((:)))).count, int)
+// describe on other types.
+#let other = bb.describe(bb.from-cols((b: (true, false, true), d: (datetime(year: 2024, month: 1, day: 1), none, none), e: (none, none, none))))
+#assert.eq(bb.col(other, "unique"), (2, 1, 0))
+#assert.eq(bb.col(other, "mean"), (none, none, none))
+
+// Constants are detected exactly, even when their mean doesn't round back (0.1, 0.7).
+#let flat = bb.from-cols((x: (0.1, 0.1, 0.1), w: (0.7, 0.7, 0.7), y: (0, 1, 4), k: (0.1, 0.1, 0.1)))
+#assert.eq(bb.col(bb.corr(flat, "x", "y"), "y").at(0), none)
+#assert(catch(() => bb.ols(flat, "y", "x")).contains("predictor \"x\" is constant"))
+#assert(catch(() => bb.ols(flat, "y", "w")).contains("is constant"))
+#assert.eq(bb.ols(bb.from-cols((y: (0.1, 0.1, 0.1), x: (1, 2, 3))), "y", "x").r2, none)
+#assert.eq(bb.ols(flat, "y", "x", intercept: false).n, 3) // without an intercept a constant predictor is fine
+// A huge constant still gets bins of non-zero width.
+#let hb = bb.hist(bb.from-cols((v: (1e17, 1e17))), "v", bins: 2)
+#assert(bb.col(hb, "end").first() > bb.col(hb, "start").first())
+#assert.eq(bb.col(hb, "count").sum(), 2)
+#assert(catch(() => bb.hist(t, "x", bins: 3.0)).contains("bins must be a whole number of bins or an array of edges, found 3.0"))
+
+// ols without an intercept matches NumPy (uncentred R²).
+#let f0 = bb.ols(bb.from-cols((x: (1, 2, 3, 4, 5), y: (2.2, 3.9, 6.1, 8.3, 9.7))), "y", "x", intercept: false)
+#close(f0.coef.x, 1.9999999999999996)
+#close(bb.col(f0.summary, "std-error").first(), 0.0330289129537909)
+#close(f0.r2, 0.9989102796948783)
+#close(f0.adj-r2, 0.9986378496185979)
+#close(f0.sigma, 0.24494897427831844)
+#assert(catch(() => bb.ols(bb.from-cols((y: (1,), x: (2,))), "y", "x")).contains("needs more complete rows (1) than terms (2)"))
+// Edges are computed as NumPy does, so values on an edge land in the same bin.
+#assert.eq(bb.col(bb.hist(bb.from-cols((v: (0.0, 0.3, 1.0))), "v"), "count"), (1, 0, 1, 0, 0, 0, 0, 0, 0, 1))
+#assert.eq(bb.col(bb.hist(bb.from-cols((v: (1e10, 1e10))), "v", bins: 1), "start"), (1e10 - 0.5,))
+// Labels from empty content and smart quotes.
+#assert.eq(bb.box-stats(bb.from-cols((v: (1, 2), g: ([], [it's]))), "v", by: "g").keys(), ("", "it's"))

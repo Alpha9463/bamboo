@@ -6,7 +6,7 @@ import os, subprocess, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(here)
 runs = int(sys.argv[1]) if len(sys.argv) > 1 else 3
-ops = ["load", "load-typst", "filter", "mutate", "sort", "group-small", "group-large", "join-lookup", "join-1to1"]
+ops = ["load", "load-typst", "filter", "mutate", "sort", "group-small", "group-large", "join-lookup", "join-1to1", "pivot", "describe", "corr", "ols", "hist", "box-stats"]
 sizes = ["10k", "50k", "100k"]
 
 def best(op, size):

@@ -16,15 +16,17 @@
 #let ordered = (int, float, str, bool, datetime)
 #let present(vs) = vs.filter(v => v != none)
 
-#let quantile-of(vs, q) = {
-  let p = present(vs).sorted()
+// Quantile q of a sorted array without missing values; none if it's empty.
+// Type 7 (NumPy's and R's default): linear between the closest ranks.
+#let quantile-sorted(p, q) = {
   if p.len() == 0 { return none }
-  // Type 7 (NumPy's and R's default): linear between the closest ranks.
   let h = (p.len() - 1) * q
   let lo = calc.floor(h)
   let hi = calc.min(lo + 1, p.len() - 1)
   p.at(lo) + (h - lo) * (p.at(hi) - p.at(lo))
 }
+
+#let quantile-of(vs, q) = quantile-sorted(present(vs).sorted(), q)
 
 #let variance-of(vs) = {
   let p = present(vs)

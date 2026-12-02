@@ -1,0 +1,46 @@
+#import "/src/lib.typ" as bb
+
+#let t = bb.from-cols((
+  region: ("EU", "EU", "US", "US", "EU"),
+  year: (2024, 2025, 2024, 2024, 2024),
+  sales: (10, 20, 5, 7, 1),
+))
+#let p = bb.pivot(t, "region", columns: "year", value: bb.sum("sales"))
+#assert.eq(bb.names(p), ("region", "2024", "2025"))
+#assert.eq(bb.col(p, "region"), ("EU", "US"))
+#assert.eq(bb.col(p, "2024"), (11, 12))
+#assert.eq(bb.col(p, "2025"), (20, none)) // no rows for US in 2025
+#assert.eq(bb.col(bb.pivot(t, "region", columns: "year", value: bb.sum("sales"), fill: 0), "2025"), (20, 0))
+#assert.eq(bb.schema(p).at("2025"), int)
+// No index: a single row.
+#let all = bb.pivot(t, columns: "region", value: bb.count())
+#assert.eq((bb.nrow(all), bb.col(all, "EU"), bb.col(all, "US")), (1, (3,), (2,)))
+// As a pipe step; column names come from the values.
+#let wide = bb.pipe(t, bb.pivot("year", columns: "region", value: bb.mean("sales")))
+#assert.eq(bb.names(wide), ("year", "EU", "US"))
+#assert.eq(bb.col(wide, "EU"), (5.5, 20.0))
+#assert.eq(bb.col(bb.pivot(bb.from-cols((k: (true, false)), ), columns: "k", value: bb.count()), "true"), (1,))
+// Errors.
+#assert(catch(() => bb.pivot(t, "region", columns: "year", value: "sales")).contains("bamboo.pivot: value must be an aggregation"))
+#assert(catch(() => bb.pivot(t, "region", columns: "region", value: bb.count())).contains("can't be both"))
+#assert(catch(() => bb.pivot(bb.from-cols((k: ("a", none))), columns: "k", value: bb.count())).contains("has missing values"))
+#assert(catch(() => bb.pivot(bb.from-cols((a: ("x",), k: ("a",))), "a", columns: "k", value: bb.count())).contains("both be named \"a\""))
+
+// Int labels sort numerically; float and date labels; zero rows.
+#let nums = bb.from-cols((k: (10, 9, 10), v: (1, 2, 3)))
+#assert.eq(bb.names(bb.pivot(nums, columns: "k", value: bb.sum("v"))), ("9", "10"))
+#assert.eq(bb.names(bb.pivot(bb.from-cols((k: (1.5, 0.5))), columns: "k", value: bb.count())), ("0.5", "1.5"))
+#assert.eq(bb.names(bb.pivot(bb.from-cols((k: (datetime(year: 2025, month: 3, day: 1),))), columns: "k", value: bb.count())), ("2025-03-01",))
+#assert.eq(bb.nrow(bb.pivot(bb.head(t, 0), "region", columns: "year", value: bb.sum("sales"))), 0)
+// Errors name pivot, and fill must match the values' type.
+#assert(catch(() => bb.pivot(t, "region", columns: "year", value: bb.sum("zz"))).contains("bamboo.pivot: no column named \"zz\""))
+#assert(catch(() => bb.pivot(t, "region", columns: "year", value: bb.sum("region"))).contains("bamboo.pivot: sum(\"region\") needs a column of type int or float"))
+#assert(catch(() => bb.pivot(t, "region", "region", columns: "year", value: bb.count())).contains("listed twice"))
+#assert(catch(() => bb.pivot(t, "region", columns: "year", value: bb.sum("sales"), fill: "-")).contains("fill has type str, but the values have type int"))
+
+// Two index columns; a missing index key sorts last.
+#let two = bb.from-cols((a: ("x", "x", "y", none), b: (1, 2, 1, 1), k: ("p", "q", "p", "p"), v: (1, 2, 3, 4)))
+#let pt = bb.pivot(two, "a", "b", columns: "k", value: bb.sum("v"))
+#assert.eq(bb.col(pt, "a"), ("x", "x", "y", none))
+#assert.eq(bb.col(pt, "b"), (1, 2, 1, 1))
+#assert.eq((bb.col(pt, "p"), bb.col(pt, "q")), ((1, none, 3, 4), (none, 2, none, none)))

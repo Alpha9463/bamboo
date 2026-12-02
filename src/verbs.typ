@@ -1,4 +1,4 @@
-#import "frame.typ": fail, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, all-missing, unify-dates
+#import "frame.typ": fail, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, all-missing, unify-dates, label-of
 #import "agg.typ": is-agg
 
 // Makes a verb usable both ways: `verb(t, ..args)` applies it now;
@@ -204,6 +204,70 @@
   }
   let sortable = (int, float, str, bool, datetime)
   if keys.len() > 0 and keys.all(k => t.schema.at(k) in sortable) { sort(result, ..keys) } else { result }
+})
+
+/// Spreads long data into a wide table: one row per combination of the `index`
+/// columns, one new column per distinct value of `columns` (named after it), each
+/// cell the `value` aggregation over the matching rows. Combinations with no rows get
+/// `fill`, which must have the same type as the values (numbers may mix).
+/// e.g. `pivot(t, "region", columns: "year", value: sum("sales"), fill: 0)`.
+#let pivot = verb("pivot", (t, ..index, columns: none, value: none, fill: none) => {
+  no-named("pivot", index)
+  let index = index.pos()
+  if type(columns) != str { fail("pivot", "columns must name the column whose values become new columns, e.g. columns: \"year\"") }
+  if not is-agg(value) { fail("pivot", "value must be an aggregation, e.g. value: bamboo.sum(\"sales\")") }
+  expect-columns("pivot", t, index + (columns,))
+  if columns in index { fail("pivot", repr(columns) + " can't be both an index column and the columns column") }
+  if index.dedup().len() != index.len() { fail("pivot", "an index column is listed twice") }
+  if value.col != none {
+    expect-columns("pivot", t, (value.col,))
+    let ty = t.schema.at(value.col)
+    if value.needs != none and ty not in value.needs and not all-missing(t.cols.at(value.col)) {
+      fail("pivot", value.fn + "(" + repr(value.col) + ") needs a column of type " + value.needs.map(repr).join(" or ") + ", but it has type " + repr(ty))
+    }
+  }
+  if none in t.cols.at(columns) { fail("pivot", "column " + repr(columns) + " has missing values; filter or replace them first") }
+  let vname = "__pivot-value"
+  let g = group-by(t, ..index, columns, ..((vname): value))
+
+  // new columns, in sorted order of their values when those can be sorted
+  let col-keys = (:)
+  for k in t.cols.at(columns) { let id = key-of((k,)); if id not in col-keys { col-keys.insert(id, k) } }
+  let ids = col-keys.keys()
+  if col-keys.values().all(k => type(k) in sortable) { ids = ids.sorted(key: id => col-keys.at(id)) }
+  let labels = ids.map(id => label-of(col-keys.at(id)))
+  let seen = index.map(k => (k, none)).to-dict()
+  for l in labels {
+    if l in seen { fail("pivot", "two output columns would both be named " + repr(l)) }
+    seen.insert(l, none)
+  }
+  let pos = ids.enumerate().map(((i, id)) => (id, i)).to-dict()
+
+  // walk the grouped rows; each new index combination starts a row of `fill`
+  let rows-of = (:)
+  let index-out = index.map(_ => ())
+  let cells = ids.map(_ => ())
+  let (gk, gc, gv) = (index.map(k => g.cols.at(k)), g.cols.at(columns), g.cols.at(vname))
+  for i in range(g.n) {
+    let kv = gk.map(c => c.at(i))
+    let rid = key-of(kv)
+    if rid not in rows-of {
+      rows-of.insert(rid, rows-of.len())
+      for (j, v) in kv.enumerate() { index-out.at(j).push(v) }
+      for j in range(cells.len()) { cells.at(j).push(fill) }
+    }
+    cells.at(pos.at(key-of((gc.at(i),)))).at(rows-of.at(rid)) = gv.at(i)
+  }
+  let n = rows-of.len()
+  let vty = g.schema.at(vname)
+  if fill != none and not all-missing(gv) and type(fill) != vty and not (type(fill) in (int, float) and vty in (int, float)) {
+    fail("pivot", "fill has type " + repr(type(fill)) + ", but the values have type " + repr(vty))
+  }
+  let out = index.zip(index-out).to-dict() + labels.zip(cells).to-dict()
+  let result = build("pivot", out, n)
+  for k in index { result.schema.insert(k, t.schema.at(k)) }
+  for l in labels { if all-missing(result.cols.at(l)) { result.schema.insert(l, g.schema.at(vname)) } }
+  result
 })
 
 #let join-impl(left, right, on: none, how: "inner", suffix: "_right") = {

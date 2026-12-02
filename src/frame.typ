@@ -53,6 +53,16 @@
 // and a plain date the same key as midnight on that day.
 #let key-of(kv) = repr(kv.map(v => if type(v) == float { v + 0.0 } else if type(v) == datetime and is-date(v) { midnight(v) } else { v }))
 
+// A value as a column or group name: text as is, numbers via str, dates displayed,
+// content as its plain text where it has one, anything else via repr.
+#let label-of(k) = {
+  let plain(c) = if c.has("text") { c.text } else if c.has("body") { plain(c.body) }
+    else if c.has("children") { c.children.map(plain).join(default: "") } else if c.func() == [ ].func() { " " }
+    else if c.func() == smartquote { if c.at("double", default: true) { "\"" } else { "'" } } else { repr(c) }
+  if type(k) == str { k } else if type(k) in (int, float) { str(k) } else if type(k) == datetime { k.display() }
+  else if type(k) == content { plain(k) } else { repr(k) }
+}
+
 // Whether every value of a column is missing (such a column is typed str but stands for any type).
 #let all-missing(values) = values.all(v => v == none)
 
