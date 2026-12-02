@@ -268,18 +268,33 @@ pub fn parse_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
         .map(str::to_owned)
         .collect();
 
-    // One allocation per row (not per field); columns borrow from these records.
-    // csv errors already name the real line, so they are passed through as-is.
+    // All field text goes into one buffer, with one end offset per field (about
+    // 4 bytes of overhead each), reading into a single reused record: peak memory
+    // stays close to the input size. The reader is strict, so every record has
+    // `ncols` fields; csv errors are passed through unchanged (their line may point
+    // at blank lines before the bad row).
     // Forced types for unknown columns are ignored here: `read-csv` reports them
     // after both engines finish, so the two engines fail in the same order.
-    let records = reader
-        .records()
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
+    let ncols = names.len();
+    let mut text = String::with_capacity(data.len());
+    let mut ends: Vec<usize> = Vec::new();
+    let mut nrows = 0;
+    let mut record = csv::StringRecord::new();
+    while reader.read_record(&mut record).map_err(|e| e.to_string())? {
+        for field in record.iter() {
+            text.push_str(field);
+            ends.push(text.len());
+        }
+        nrows += 1;
+    }
+    let field = |i: usize, j: usize| {
+        let k = i * ncols + j;
+        &text[if k == 0 { 0 } else { ends[k - 1] }..ends[k]]
+    };
 
-    // Values are encoded as they are parsed, so no column is held in memory.
+    // Values are encoded as they are parsed, so no typed column is held in memory.
     // Key order doesn't matter: Typst reads the dict by name.
-    let mut buf = Vec::new();
+    let mut buf = Vec::with_capacity(data.len() + data.len() / 4);
     write_header(&mut buf, 5, 3);
     write_value(&mut buf, &Value::Text("names".into()))?;
     write_value(
@@ -287,23 +302,30 @@ pub fn parse_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
         &Value::Array(names.iter().cloned().map(Value::Text).collect()),
     )?;
     write_value(&mut buf, &Value::Text("cols".into()))?;
-    write_header(&mut buf, 4, names.len());
-    let mut types = Vec::with_capacity(names.len());
+    write_header(&mut buf, 4, ncols);
+    let mut types = Vec::with_capacity(ncols);
     for (j, name) in names.iter().enumerate() {
-        let view: Vec<Option<&str>> = records
-            .iter()
-            .map(|r| r.get(j).filter(|f| !opts.na.iter().any(|t| t == f)))
+        let view: Vec<Option<&str>> = (0..nrows)
+            .map(|i| Some(field(i, j)).filter(|f| !opts.na.iter().any(|t| t == f)))
             .collect();
         let forced = opts.types.iter().find(|(n, _)| n == name).map(|(_, k)| *k);
         let kind = forced.unwrap_or_else(|| infer(&view));
         write_header(&mut buf, 4, view.len());
         for (i, v) in view.iter().enumerate() {
-            let value = match v {
-                None => Value::Null,
-                Some(s) => parse_as(s, kind)
-                    .ok_or_else(|| format!("column `{name}`, row {}: cannot read `{s}` as {}", i + 2, kind.name()))?,
-            };
-            write_value(&mut buf, &value)?;
+            match v {
+                None => write_value(&mut buf, &Value::Null)?,
+                // text is written as is, without building a Value first
+                Some(s) if kind == Kind::Str => {
+                    write_header(&mut buf, 3, s.len());
+                    buf.extend_from_slice(s.as_bytes());
+                }
+                Some(s) => write_value(
+                    &mut buf,
+                    &parse_as(s, kind).ok_or_else(|| {
+                        format!("column `{name}`, row {}: cannot read `{s}` as {}", i + 2, kind.name())
+                    })?,
+                )?,
+            }
         }
         types.push(Value::Text(kind.name().into()));
     }
@@ -454,8 +476,12 @@ mod tests {
         assert_eq!(cols[0].2[0], Value::Text("007".into()));
         let err = parse("n\n1\nx\n", types("n", "int")).unwrap_err();
         assert_eq!(err, "column `n`, row 3: cannot read `x` as int");
-        // unknown columns are reported by `read-csv`, after both engines run
-        assert_eq!(parse("n\n1\n", types("missing", "int")).unwrap()[0].1, "int");
+        // unknown columns are reported by `read-csv`, after both engines run, and
+        // don't affect the other columns
+        assert_eq!(parse("s\nab\n", types("missing", "date")).unwrap()[0].1, "str");
+        // missing values stay missing in a forced column
+        let cols = parse("n\n1\nNA\n", types("n", "int")).unwrap();
+        assert_eq!(cols[0].2, vec![Value::Integer(1.into()), Value::Null]);
         let err = parse("d\n2024-01-01 10:00:00\n", types("d", "date")).unwrap_err();
         assert_eq!(err, "column `d`, row 2: cannot read `2024-01-01 10:00:00` as date");
         assert!(
@@ -475,10 +501,19 @@ mod tests {
     }
 
     #[test]
-    fn ragged_rows_report_the_real_line() {
+    fn csv_errors_pass_through() {
         let err = parse_csv(b"a,b\n1,\"a\nb\"\n3\n", &[]).unwrap_err();
         assert!(err.contains("line: 4"), "{err}");
         assert!(!err.contains("row"), "{err}");
+    }
+
+    #[test]
+    fn long_and_multibyte_text_round_trips() {
+        let long = "é🦀".repeat(20_000);
+        let csv = format!("a,b\n\"{long}, quoted\",x\n,\"\"\n");
+        let cols = parse(&csv, no_opts()).unwrap();
+        assert_eq!(cols[0].2, vec![Value::Text(format!("{long}, quoted")), Value::Null]);
+        assert_eq!(cols[1].2, vec![Value::Text("x".into()), Value::Null]);
     }
 
     #[test]
