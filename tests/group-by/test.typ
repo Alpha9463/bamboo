@@ -1,0 +1,86 @@
+#import "/src/lib.typ" as bb
+
+#let t = bb.from-cols((
+  region: ("EU", "US", "EU", none, "US", "EU"),
+  rev: (10, 20, 5, 7, none, 1),
+  price: (1.5, 2.0, 2.5, 1.0, 3.0, 4.0),
+))
+
+#let g = bb.group-by(t, "region",
+  n: bb.count(),
+  n-rev: bb.count("rev"),
+  total: bb.sum("rev"),
+  avg: bb.mean("rev"),
+  med: bb.median("price"),
+  lo: bb.min("price"),
+  hi: bb.max("price"),
+  sd: bb.sd("price"),
+  var: bb.var("price"),
+  q: bb.quantile("price", 0.25),
+  kinds: bb.n-unique("rev"),
+  first: bb.first("rev"),
+  last: bb.last("rev"),
+  spread: bb.agg("price", vs => calc.max(..vs) - calc.min(..vs)),
+)
+// Groups are sorted by key, missing key last.
+#assert.eq(bb.col(g, "region"), ("EU", "US", none))
+#assert.eq(bb.col(g, "n"), (3, 2, 1))
+#assert.eq(bb.col(g, "n-rev"), (3, 1, 1))
+#assert.eq(bb.col(g, "total"), (16, 20, 7))
+#assert.eq(bb.col(g, "avg"), (16 / 3, 20.0, 7.0))
+#assert.eq(bb.col(g, "med"), (2.5, 2.5, 1.0))
+#assert.eq(bb.col(g, "lo"), (1.5, 2.0, 1.0))
+#assert.eq(bb.col(g, "hi"), (4.0, 3.0, 1.0))
+#assert.eq(bb.col(g, "var").first(), 19 / 12) // sample variance of 1.5, 2.5, 4
+#assert.eq(bb.col(g, "sd").first(), calc.sqrt(19 / 12))
+#assert.eq(bb.col(g, "var").last(), none) // fewer than two values
+#assert.eq(bb.col(g, "q").first(), 2.0) // type 7: 1.5 + 0.5 * (2.5 - 1.5)
+#assert.eq(bb.col(g, "kinds"), (3, 1, 1))
+#assert.eq(bb.col(g, "first"), (10, 20, 7))
+#assert.eq(bb.col(g, "last"), (1, 20, 7))
+#assert.eq(bb.col(g, "spread").first(), 2.5)
+#assert.eq(bb.schema(g).region, str)
+
+// Several keys; no keys means one group; pipe form.
+#let two = bb.group-by(t, "region", "rev", n: bb.count())
+#assert.eq(bb.nrow(two), 6)
+#assert.eq(bb.rows(bb.group-by(t, total: bb.sum("rev"))), ((total: 43),))
+#assert.eq(bb.pipe(t, bb.group-by("region", n: bb.count())), bb.group-by(t, "region", n: bb.count()))
+#assert.eq(bb.nrow(bb.group-by(bb.head(t, 0), "region", n: bb.count())), 0)
+
+// Errors.
+#assert(catch(() => bb.group-by(t, "region")).contains("at least one aggregation"))
+#assert(catch(() => bb.group-by(t, "region", x: 1)).contains("must be an aggregation"))
+#assert(catch(() => bb.group-by(t, "region", total: bb.sum("region"))).contains("sum(\"region\") needs a column of type int or float"))
+#assert(catch(() => bb.group-by(t, "region", region: bb.count())).contains("already a key column"))
+#assert(catch(() => bb.group-by(t, "nope", n: bb.count())).contains("no column named \"nope\""))
+#assert(catch(() => bb.quantile("price", 2)).contains("from 0 to 1"))
+
+// Zero rows: aggregation columns keep sensible types.
+#let none-left = bb.group-by(bb.head(t, 0), "region", s: bb.sum("rev"), m: bb.mean("rev"), n: bb.count(), lo: bb.min("price"), u: bb.n-unique("rev"))
+#assert.eq(bb.nrow(none-left), 0)
+#assert.eq(bb.schema(none-left), (region: str, s: int, m: float, n: int, lo: float, u: int))
+// Every key missing: the key keeps its type.
+#let nokey = bb.from-cols((k: (1, 2), v: (3, 4)))
+#let nokey = bb.mutate(nokey, k: (none, none))
+#assert.eq(bb.schema(bb.group-by(bb.filter(t, r => r.rev == none), "rev", n: bb.count())).rev, int)
+// An all-missing column (typed str) can still be summed.
+#let blank = bb.read-csv(bytes("g,x\na,\nb,\n"))
+#assert.eq(bb.col(bb.group-by(blank, "g", s: bb.sum("x"), m: bb.mean("x")), "s"), (0, 0))
+// n-unique counts distinct values; -0.0 and 0.0 are one value and one group.
+#assert.eq(bb.col(bb.group-by(bb.from-cols((v: (1, 2, 2, none, 1))), u: bb.n-unique("v")), "u"), (2,))
+#assert.eq(bb.nrow(bb.group-by(bb.from-cols((k: (-0.0, 0.0))), "k", n: bb.count())), 1)
+// Content keys keep first-seen order.
+#assert.eq(bb.col(bb.group-by(bb.from-cols((k: ([q], [p], [q]))), "k", n: bb.count()), "n"), (2, 1))
+#assert(catch(() => bb.agg(none, vs => 1)).contains("bamboo.agg: the column name must be a string"))
+#assert(catch(() => bb.quantile("rev", float.nan)).contains("q must be a number"))
+
+// Only count works without a column.
+#assert(catch(() => bb.sum(none)).contains("bamboo.sum: the column name must be a string, found none"))
+#assert(catch(() => bb.max(none)).contains("bamboo.max: the column name must be a string"))
+// Result types match the declared types.
+#assert.eq(bb.schema(bb.group-by(t, q: bb.quantile("rev", 0))).q, float)
+#let fl = bb.from-cols((g: ("a", "b"), x: (1.5, none)))
+#let fl = bb.filter(fl, r => r.x == none)
+#assert.eq(bb.schema(bb.group-by(fl, "g", s: bb.sum("x"))).s, float)
+#assert.eq(bb.col(bb.group-by(fl, "g", s: bb.sum("x")), "s"), (0.0,))

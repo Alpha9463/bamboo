@@ -98,6 +98,22 @@ Checked in review:
 - Anything the Rust plugin computes must also have a pure-Typst path. Tests must show both give identical results.
 - Rust unit tests live next to the code in `plugin/src/` and run with `just test`.
 
+## Performance rules for Typst code
+
+- **Never pass a whole column to a function that runs once per row.** Typst hashes
+  function arguments on every call, so `range(n).map(i => cols.map(c => c.at(i)))`
+  is quadratic: about 37 s instead of 0.2 s at 50k rows. Build per-row values with
+  `array.zip(..cols)` or a `for` loop instead.
+- **Don't create a closure that captures a column inside a per-group or per-row loop.**
+  Each new closure hashes what it captures, so `groups.map(m => m.map(i => col.at(i)))`
+  is quadratic too. Use a `for` loop inside the outer closure.
+- **Sort with flat keys.** Comparing nested arrays is about 100× slower than flat
+  ones, so build one flat key array per row.
+- **Don't use `dedup` on data.** It compares every pair of values, so it is quadratic;
+  count distinct values through dictionary keys instead. It is fine on short lists
+  such as column names.
+- Check changes with the benchmarks in `bench/` (see `bench/bench.py`).
+
 ## Plugin rules
 
 The plugin runs inside Typst's WebAssembly interpreter, including in the typst.app web app:

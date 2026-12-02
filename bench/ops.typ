@@ -1,0 +1,21 @@
+// One benchmark operation per compile: `typst compile --input op=<op> --input file=<csv> ops.typ`.
+#import "/src/lib.typ" as bb
+
+#let op = sys.inputs.at("op", default: "load")
+#let src = path(sys.inputs.at("file", default: "data_10k.csv"))
+#let t = bb.read-csv(src, engine: if op == "load-typst" { "typst" } else { "plugin" })
+#let regions = bb.from-cols((region: ("EU", "US", "APAC", "LATAM"), zone: ("emea", "amer", "apac", "amer")))
+
+#let out = {
+  if op in ("load", "load-typst") { t }
+  else if op == "filter" { bb.filter(t, r => r.price != none and r.price > 250) }
+  else if op == "mutate" { bb.mutate(t, total: r => if r.price == none { none } else { r.price * r.qty }) }
+  else if op == "sort" { bb.sort(t, "region", "price", desc: true) }
+  else if op == "group-small" { bb.group-by(t, "region", "city", total: bb.sum("price"), avg: bb.mean("score"), n: bb.count()) }
+  else if op == "group-large" { bb.group-by(t, "note", n: bb.count(), total: bb.sum("price")) }
+  else if op == "join-lookup" { bb.join(t, regions, on: "region", how: "left") }
+  else if op == "join-1to1" { bb.join(t, bb.select(t, "id", "score"), on: "id") }
+  else { panic("unknown op " + op) }
+}
+
+#bb.nrow(out)

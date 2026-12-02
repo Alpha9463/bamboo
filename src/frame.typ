@@ -1,0 +1,126 @@
+// A frame is an opaque value: only this package reads its fields, so the layout
+// can change (for example to a native custom type) without breaking user code.
+#let tag = "bamboo-frame/1"
+
+/// Whether `x` is a frame.
+#let is-frame(x) = type(x) == dictionary and x.at("__bamboo", default: none) == tag
+
+#let fail(fn, msg) = panic("bamboo." + fn + ": " + msg)
+
+#let expect-frame(fn, x) = if not is-frame(x) {
+  fail(fn, "expected frame, found " + str(type(x)))
+}
+
+#let expect-columns(fn, t, names) = for n in names {
+  if type(n) != str { fail(fn, "column names must be strings, found " + str(type(n))) }
+  if n not in t.cols {
+    fail(fn, "no column named " + repr(n) + " (columns: " + t.cols.keys().map(repr).join(", ", default: "none") + ")")
+  }
+}
+
+// Whether a datetime value is a plain date (no time part).
+#let is-date(v) = v.hour() == none
+
+#let midnight(v) = datetime(year: v.year(), month: v.month(), day: v.day(), hour: 0, minute: 0, second: 0)
+
+// A datetime column must not mix plain dates and datetimes (Typst can't compare
+// them), so when it does, the dates become midnight datetimes.
+#let unify-dates(values) = {
+  if values.any(v => type(v) == datetime and is-date(v)) and values.any(v => type(v) == datetime and not is-date(v)) {
+    values.map(v => if type(v) == datetime and is-date(v) { midnight(v) } else { v })
+  } else { values }
+}
+
+// The type of a column: the one type of its present values, float for a mix of
+// int and float, str when every value is missing. Typst gives dates and datetimes
+// the same type; a column mixing them holds datetimes (see `build`).
+// NaN is rejected: it can't be compared, so it would break sort, group-by and min.
+#let infer-type(fn, name, values) = {
+  let types = ()
+  for v in values {
+    if v == none { continue }
+    if type(v) == float and v != v { fail(fn, "column " + repr(name) + " contains NaN (not a number, e.g. from infinity minus infinity); use none for missing values") }
+    let ty = type(v)
+    if ty not in types { types.push(ty) }
+  }
+  if types.len() == 0 { str }
+  else if types.len() == 1 { types.first() }
+  else if types.len() == 2 and int in types and float in types { float }
+  else { fail(fn, "column " + repr(name) + " mixes " + types.map(repr).join(" and ")) }
+}
+
+// A row's key as a string, for grouping and joining. -0.0 is the same key as 0.0,
+// and a plain date the same key as midnight on that day.
+#let key-of(kv) = repr(kv.map(v => if type(v) == float { v + 0.0 } else if type(v) == datetime and is-date(v) { midnight(v) } else { v }))
+
+// Whether every value of a column is missing (such a column is typed str but stands for any type).
+#let all-missing(values) = values.all(v => v == none)
+
+#let make(schema, cols, n) = (__bamboo: tag, schema: schema, cols: cols, n: n)
+
+// Builds a frame from equal-length columns, inferring each column's type.
+#let build(fn, cols, n) = {
+  let schema = (:)
+  let out = (:)
+  for (name, values) in cols {
+    let t = infer-type(fn, name, values)
+    schema.insert(name, t)
+    out.insert(name, if t == float { values.map(v => if type(v) == int { float(v) } else { v }) }
+      else if t == datetime { unify-dates(values) } else { values })
+  }
+  make(schema, out, n)
+}
+
+// Keeps the rows at `idx`, in that order.
+#let take(t, idx) = make(t.schema, t.cols.pairs().map(((k, v)) => (k, idx.map(i => v.at(i)))).to-dict(), idx.len())
+
+/// Builds a frame from a dictionary of equal-length arrays: `(x: (1, 2), y: (3.5, none))`.
+#let from-cols(cols) = {
+  if type(cols) != dictionary or is-frame(cols) {
+    fail("from-cols", "expected a dictionary of columns, found " + if is-frame(cols) { "frame" } else { str(type(cols)) })
+  }
+  for (name, values) in cols {
+    if type(values) != array { fail("from-cols", "column " + repr(name) + " must be an array, found " + str(type(values))) }
+  }
+  let lens = cols.values().map(c => c.len()).dedup()
+  if lens.len() > 1 {
+    fail("from-cols", "columns have different lengths (" + cols.pairs().map(((k, v)) => k + ": " + str(v.len())).join(", ") + ")")
+  }
+  build("from-cols", cols, lens.at(0, default: 0))
+}
+
+/// Builds a frame from an array of dictionaries. Columns appear in first-seen
+/// order; a key missing from a row becomes `none`.
+#let from-rows(rows) = {
+  if type(rows) != array { fail("from-rows", "expected an array of dictionaries, found " + str(type(rows))) }
+  let names = ()
+  for (i, r) in rows.enumerate() {
+    if type(r) != dictionary { fail("from-rows", "row " + str(i + 1) + " is " + str(type(r)) + ", not a dictionary") }
+    for k in r.keys() { if k not in names { names.push(k) } }
+  }
+  build("from-rows", names.map(n => (n, rows.map(r => r.at(n, default: none)))).to-dict(), rows.len())
+}
+
+/// Column names, in order.
+#let names(t) = { expect-frame("names", t); t.cols.keys() }
+
+/// Column types as a dictionary of name to type, e.g. `(id: int, when: datetime)`.
+#let schema(t) = { expect-frame("schema", t); t.schema }
+
+/// Number of rows.
+#let nrow(t) = { expect-frame("nrow", t); t.n }
+
+/// One column's values, with `none` for missing values.
+#let col(t, name) = {
+  expect-frame("col", t)
+  expect-columns("col", t, (name,))
+  t.cols.at(name)
+}
+
+/// The rows as an array of dictionaries, e.g. for CeTZ-Plot or keisen.
+#let rows(t) = {
+  expect-frame("rows", t)
+  let names = t.cols.keys()
+  if names.len() == 0 { return range(t.n).map(_ => (:)) }
+  array.zip(..t.cols.values()).map(vals => names.zip(vals).to-dict())
+}
