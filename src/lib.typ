@@ -4,5 +4,5 @@
 #import "load.typ": read-csv
 #import "verbs.typ": pipe, select, drop, rename, filter, mutate, sort, head, tail, group-by, pivot, unpivot, join, concat, distinct, drop-missing, fill-missing
 #import "agg.typ": count, sum, mean, median, quantile, var, sd, min, max, n-unique, first, last, agg
-#import "output.typ": table, cols
+#import "output.typ": table
 #import "stats.typ": describe, corr, ols, hist, box-stats

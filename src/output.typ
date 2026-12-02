@@ -1,4 +1,4 @@
-#import "frame.typ": fail, expect-frame, expect-columns, all-missing
+#import "frame.typ": fail, expect-frame, expect-columns, numeric
 
 // A float with exactly `d` decimals, e.g. 2.5 → "2.50" (infinities and NaN as is).
 // Halves round away from zero. Past about 15 significant digits rounding adds noise, so
@@ -25,7 +25,8 @@
 ///   `none`: as Typst displays them). A `format` function for a column takes precedence.
 /// - max-rows: rows to show before truncating (default 50; `none` shows all). Large tables are
 ///   slow and memory-hungry to lay out, so summarise before displaying.
-/// - ..args: passed to `table()` (e.g. `columns`, `align`, `stroke`).
+/// - ..args: passed to `table()` (e.g. `columns`, `align`, `stroke`). By default number
+///   columns are right-aligned and others left-aligned.
 #let table(t, format: (:), digits: none, max-rows: 50, ..args) = {
   expect-frame("table", t)
   if args.pos().len() > 0 { fail("table", "extra cells can't be added; use named table() arguments only") }
@@ -44,24 +45,9 @@
   let body = array.zip(..names.map(n => t.cols.at(n).slice(0, shown))).map(vals => vals.zip(fmts).map(((v, f)) => [#f(v)])).flatten()
   let more = if shown < t.n { (std.table.cell(colspan: names.len())[… #(t.n - shown) more rows],) } else { () }
   std.table(
-    ..((columns: names.len()) + args.named()),
+    ..((columns: names.len(), align: names.map(n => if t.schema.at(n) in numeric { right } else { left })) + args.named()),
     std.table.header(..names.map(n => [#n])),
     ..body,
     ..more,
   )
-}
-
-/// Columns ready for plotting, e.g. `lq.plot(..bb.cols(t, "x", "y"))`.
-/// Missing values in number columns (and all-missing columns) become `float.nan`, which Lilaq skips.
-#let cols(t, ..names) = {
-  expect-frame("cols", t)
-  if names.named().len() > 0 { fail("cols", "unexpected argument " + repr(names.named().keys().first())) }
-  let names = names.pos()
-  if names.len() == 0 { fail("cols", "name at least one column") }
-  expect-columns("cols", t, names)
-  names.map(n => {
-    let c = t.cols.at(n)
-    // an all-missing column (typed str) stands for any type, so it becomes NaN too
-    if t.schema.at(n) in (int, float) or all-missing(c) { c.map(v => if v == none { float.nan } else { v }) } else { c }
-  })
 }

@@ -14,8 +14,16 @@
   else if op == "group-small" { bb.group-by(t, "region", "city", total: bb.sum("price"), avg: bb.mean("score"), n: bb.count()) }
   else if op == "group-large" { bb.group-by(t, "note", n: bb.count(), total: bb.sum("price")) }
   else if op == "join-lookup" { bb.join(t, regions, on: "region", how: "left") }
+  else if op == "join-full" { bb.join(t, bb.select(t, "id", "score"), on: "id", how: "full") }
+  else if op == "join-semi" { bb.join(t, bb.select(t, "id", "score"), on: "id", how: "semi") }
   else if op == "join-1to1" { bb.join(t, bb.select(t, "id", "score"), on: "id") }
   else if op == "pivot" { bb.pivot(t, "region", columns: "city", value: bb.sum("price")) }
+  else if op == "distinct" { bb.distinct(t, "region", "city") }
+  else if op == "distinct-all" { bb.distinct(t) }
+  else if op == "unpivot" { bb.unpivot(t, "price", "score", names-to: "k", values-to: "v") }
+  else if op == "concat" { bb.concat(t, t) }
+  else if op == "fill-missing" { bb.fill-missing(t, price: 0, score: 0.0) }
+  else if op == "drop-missing" { bb.drop-missing(t) }
   else if op == "describe" { bb.describe(t) }
   else if op == "corr" { bb.corr(t) }
   else if op == "ols" { bb.ols(t, "score", "price", "qty", "units").summary }

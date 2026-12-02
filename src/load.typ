@@ -1,9 +1,8 @@
-#import "frame.typ": fail, make, type-name
+#import "frame.typ": fail, make, type-name, midnight
 
 #let csv-plugin = plugin("bamboo.wasm")
 
 #let kinds = (int: int, float: float, bool: bool, date: datetime, datetime: datetime, str: str)
-#let kind-order = ("int", "float", "bool", "date", "datetime", "str")
 
 // Schema values may be a type or a kind name; `datetime` also accepts plain dates (read as midnight).
 #let kind-of(name, v) = {
@@ -22,7 +21,7 @@
 #let datetime-re = regex("^([0-9]{4})-([0-9]{2})-([0-9]{2})[T ]([0-9]{2}):([0-9]{2}):([0-9]{2})$")
 #let no-match = (no-match: true) // sentinel: never a parsed value
 
-#let is-date(y, m, d) = {
+#let valid-date(y, m, d) = {
   let leap = calc.rem(y, 4) == 0 and calc.rem(y, 100) != 0 or calc.rem(y, 400) == 0
   1 <= m and m <= 12 and 1 <= d and d <= (31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31).at(m - 1)
 }
@@ -31,7 +30,7 @@
   let m = s.match(date-re)
   if m == none { return no-match }
   let (y, mo, d) = m.captures.map(int)
-  if is-date(y, mo, d) { datetime(year: y, month: mo, day: d) } else { no-match }
+  if valid-date(y, mo, d) { datetime(year: y, month: mo, day: d) } else { no-match }
 }
 
 #let parse-as(s, kind) = {
@@ -47,10 +46,10 @@
     let m = s.match(datetime-re)
     if m == none {
       let d = parse-date(s)
-      return if d == no-match { d } else { datetime(year: d.year(), month: d.month(), day: d.day(), hour: 0, minute: 0, second: 0) }
+      return if d == no-match { d } else { midnight(d) }
     }
     let (y, mo, d, h, mi, sec) = m.captures.map(int)
-    if is-date(y, mo, d) and h <= 23 and mi <= 59 and sec <= 59 {
+    if valid-date(y, mo, d) and h <= 23 and mi <= 59 and sec <= 59 {
       datetime(year: y, month: mo, day: d, hour: h, minute: mi, second: sec)
     } else { no-match }
   } else { s }
@@ -69,7 +68,7 @@
     if kind == none {
       let present = raw.filter(v => v != none)
       kind = if present.len() == 0 { "str" } else {
-        kind-order.find(k => present.all(v => parse-as(v, k) != no-match))
+        kinds.keys().find(k => present.all(v => parse-as(v, k) != no-match))
       }
     }
     types.push(kind)
@@ -107,7 +106,8 @@
 /// - na: cell values that mean "missing" (become `none`).
 /// - delimiter: a single ASCII character.
 /// - engine: `"plugin"` (fast, default) or `"typst"` (pure Typst, same results and
-///   errors; only messages about malformed CSV, such as rows with too few fields, are worded differently).
+///   errors, except that malformed CSV, such as a row with too few fields, stops with
+///   Typst's own `csv()` error).
 ///
 /// Row numbers in error messages count the header as row 1 and skip blank lines.
 /// Integers have at most 18 digits; longer ones are read as floats (force `str` for IDs).

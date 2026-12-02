@@ -1,8 +1,6 @@
-#import "frame.typ": fail, expect-frame, expect-columns, make, build, key-of, all-missing, label-of
+#import "frame.typ": fail, expect-frame, expect-columns, make, build, key-of, all-missing, label-of, numeric, sortable, no-named, expect-unique
 #import "agg.typ": present, quantile-sorted, variance-of
-#import "verbs.typ": verb, no-named
-
-#let numeric = (int, float)
+#import "verbs.typ": verb
 
 #let expect-numeric(fn, t, names) = for n in names {
   if t.schema.at(n) not in numeric and not all-missing(t.cols.at(n)) {
@@ -10,16 +8,18 @@
   }
 }
 
-#let expect-unique(fn, names) = if names.dedup().len() != names.len() { fail(fn, "a column is listed twice") }
-
 // A number column's values as floats (missing values kept as none), rejecting
 // infinities and NaN, which have no place in these statistics.
-#let floats(fn, name, values) = values.map(v => {
-  if v == none { return none }
-  let f = float(v)
-  if f != f or calc.abs(f) == float.inf { fail(fn, "column " + repr(name) + " contains " + repr(v) + "; statistics need finite numbers") }
-  f
-})
+// Frames never hold NaN (`build` rejects it), so only infinities are looked for.
+#let floats(fn, name, values) = {
+  for x in (float.inf, -float.inf) {
+    if x in values { fail(fn, "column " + repr(name) + " contains " + repr(x) + "; statistics need finite numbers") }
+  }
+  if int not in values.map(type) { return values }
+  let out = ()
+  for v in values { out.push(if v == none { v } else { float(v) }) }
+  out
+}
 
 #let mean-of(p) = {
   if p.len() == 0 { return none }
@@ -41,14 +41,20 @@
   for n in names {
     let p = present(t.cols.at(n))
     let ty = t.schema.at(n)
-    let s = if ty in numeric { present(floats("describe", n, p)).sorted() } else { () }
+    let s = if ty in numeric { p.map(float).sorted() } else { () }
+    if s.len() > 0 and calc.max(-s.first(), s.last()) == float.inf {
+      fail("describe", "column " + repr(n) + " contains " + repr(if s.last() == float.inf { s.last() } else { s.first() }) + "; statistics need finite numbers")
+    }
+    // distinct values via native repr keys; -0.0 and 0.0 are one value
+    let ks = p.map(repr)
+    let uniq = ks.zip(ks).to-dict()
     let var = variance-of(s)
     let row = (
       column: n,
       type: repr(ty),
       count: p.len(),
       missing: t.n - p.len(),
-      unique: p.map(v => (key-of((v,)), none)).to-dict().len(),
+      unique: uniq.len() - if "0.0" in uniq and "-0.0" in uniq { 1 } else { 0 },
       mean: mean-of(s),
       sd: if var == none { none } else { calc.sqrt(var) },
       min: s.at(0, default: none),
@@ -155,57 +161,50 @@
   expect-numeric("ols", t, (y,) + xs)
   if "intercept" in xs and intercept { fail("ols", "a predictor named \"intercept\" clashes with the intercept term") }
 
-  // the complete rows, as (y, (x1, x2, …))
+  // the complete rows, column by column (loops, not per-row closures: see CONTRIBUTING.md)
   let ycol = floats("ols", y, t.cols.at(y))
   let xcols = xs.map(n => floats("ols", n, t.cols.at(n)))
-  let data = ()
-  for (i, yv) in ycol.enumerate() {
-    if yv == none { continue }
-    let row = ()
-    for c in xcols { let v = c.at(i); if v == none { row = none; break }; row.push(v) }
-    if row != none { data.push((yv, row)) }
-  }
-  let n = data.len()
+  let keep = ()
+  for (i, row) in array.zip(ycol, ..xcols).enumerate() { if none not in row { keep.push(i) } }
+  let gather(c) = { let o = (); for i in keep { o.push(c.at(i)) }; o }
+  let (yv, xv) = (gather(ycol), xcols.map(gather))
+  let n = keep.len()
   let p = xs.len()
   let k = p + if intercept { 1 } else { 0 }
   if n <= k { fail("ols", "needs more complete rows (" + str(n) + ") than terms (" + str(k) + ")") }
   // checked exactly, for the same reason as in `pearson`
-  let constant(vs) = vs.all(v => v == vs.first())
+  let constant(vs) = calc.min(..vs) == calc.max(..vs)
   if intercept {
     for (j, name) in xs.enumerate() {
-      if constant(data.map(d => d.last().at(j))) {
-        fail("ols", "predictor " + repr(name) + " is constant, so it can't be told apart from the intercept")
-      }
+      if constant(xv.at(j)) { fail("ols", "predictor " + repr(name) + " is constant, so it can't be told apart from the intercept") }
     }
   }
-  let y-constant = constant(data.map(d => d.first()))
+  let y-constant = constant(yv)
 
   // With an intercept, centre y and the predictors first: the same fit, but far
   // better conditioned when values sit far from zero (years, timestamps).
-  let ybar = if intercept { mean-of(data.map(d => d.first())) } else { 0.0 }
-  let xbar = range(p).map(j => if intercept { mean-of(data.map(d => d.last().at(j))) } else { 0.0 })
-  let xtx = range(p).map(_ => range(p).map(_ => 0.0))
-  let xty = range(p).map(_ => 0.0)
-  for (yv, row) in data {
-    let dx = row.zip(xbar).map(((v, m)) => v - m)
-    for a in range(p) {
-      xty.at(a) += dx.at(a) * (yv - ybar)
-      for b in range(a, p) { xtx.at(a).at(b) += dx.at(a) * dx.at(b) }
-    }
-  }
-  for a in range(p) { for b in range(a) { xtx.at(a).at(b) = xtx.at(b).at(a) } }
+  let ybar = if intercept { mean-of(yv) } else { 0.0 }
+  let xbar = xv.map(c => if intercept { mean-of(c) } else { 0.0 })
+  let centre(c, m) = { let o = (); for v in c { o.push(v - m) }; o }
+  let dot(a, b) = { let s = 0.0; for (u, v) in a.zip(b) { s += u * v }; s }
+  let dy = centre(yv, ybar)
+  let dx = xv.zip(xbar).map(((c, m)) => centre(c, m))
+  let xtx = dx.map(a => dx.map(b => dot(a, b)))
+  let xty = dx.map(c => dot(c, dy))
   if range(p).any(j => xtx.at(j).at(j) == float.inf) { fail("ols", "values are too large to fit (their squares overflow)") }
   let sol = solve(xtx, xty)
   if sol == none { fail("ols", "the predictors are collinear (or one is constant), so the fit is not unique") }
   let beta = sol.x
   let b0 = ybar - beta.zip(xbar).map(((b, m)) => b * m).sum()
 
-  let (rss, tss) = (0.0, 0.0)
-  for (yv, row) in data {
-    let e = yv - b0 - row.zip(beta).map(((x, b)) => x * b).sum()
+  let rss = 0.0
+  for (i, yi) in yv.enumerate() {
+    let fit = 0.0
+    for j in range(p) { fit += xv.at(j).at(i) * beta.at(j) }
+    let e = yi - b0 - fit
     rss += e * e
-    tss += (yv - ybar) * (yv - ybar)
   }
+  let tss = dot(dy, dy)
   if (rss, tss).any(v => v != v or v == float.inf) { fail("ols", "values are too large to fit (their squares overflow)") }
   let sigma2 = rss / (n - k)
   let se = range(p).map(j => calc.sqrt(calc.max(0.0, sigma2 * sol.inverse.at(j).at(j))))
@@ -243,7 +242,7 @@
 ///   for very large values), or an
 ///   ascending array of bin edges. Bins include their start; the last also includes
 ///   its end. Values outside the edges and missing values are not counted.
-/// Plot with Lilaq: `lq.bar(..bb.cols(h, "start", "count"), align: left, width: w)`,
+/// Plot with Lilaq: `lq.bar(..bb.col(h, ("start", "count")), align: left, width: w)`,
 /// where `w` is the bin width.
 #let hist = verb("hist", (t, ..args, bins: 10) => {
   no-named("hist", args)
@@ -336,7 +335,7 @@
   }
   if groups.len() == 0 { no-values() }
   let ids = groups.keys()
-  if keys.values().all(k => type(k) in (int, float, str, bool, datetime)) { ids = ids.sorted(key: id => keys.at(id)) }
+  if keys.values().all(k => type(k) in sortable) { ids = ids.sorted(key: id => keys.at(id)) }
   let out = (:)
   for id in ids {
     let l = label-of(keys.at(id))

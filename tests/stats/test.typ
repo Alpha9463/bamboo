@@ -149,3 +149,11 @@
 #assert(catch(() => bb.ols(bb.from-cols((y: (1e160, 2e160, 4e160), a: (1, 2, 3.5))), "y", "a")).contains("bamboo.ols: values are too large"))
 // Large but finite: the product of the sums of squares would overflow.
 #assert(calc.abs(bb.col(bb.corr(bb.from-cols((a: (1e100, 2e100, 3e100), b: (2e100, 4e100, 6.5e100)))), "a").at(1) - 0.9979487157886734) < 1e-12)
+
+// Audit fixes: labels use an ASCII minus; styled content is labelled by its text.
+#let neg = bb.box-stats(bb.from-cols((x: (1, 2, 3), g: (-1, -1, 2))), "x", by: "g")
+#assert.eq(neg.keys(), ("-1", "2"))
+#assert.eq(bb.names(bb.pivot(bb.from-cols((k: (-1.5, 2), v: (1, 2))), columns: "k", value: bb.sum("v"))), ("-1.5", "2"))
+#assert.eq(bb.names(bb.pivot(bb.from-cols((k: (text(red)[North], [South]), v: (1, 2))), columns: "k", value: bb.sum("v"))), ("North", "South"))
+// describe counts 0.0 and -0.0 as one distinct value.
+#assert.eq(bb.col(bb.describe(bb.from-cols((v: (0.0, -0.0, 1.0, none)))), "unique"), (2,))

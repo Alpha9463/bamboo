@@ -1,4 +1,4 @@
-#import "frame.typ": fail, key-of, type-name
+#import "frame.typ": fail, type-name, numeric, sortable
 
 // An aggregation for `group-by`: the column it reads (`none`: the whole group)
 // and how it reduces a group's values. `needs` limits the column types it accepts.
@@ -7,14 +7,23 @@
 #let make-agg(fn, col, reduce, needs: none, gives: none) = {
   // only `count` may go without a column (it then counts rows)
   if type(col) != str and not (fn == "count" and col == none) { fail(fn, "the column name must be a string, found " + type-name(col)) }
-  (__agg: true, fn: fn, col: col, reduce: reduce, needs: needs, gives: gives)
+  // a result with no defined value (NaN, e.g. the mean of ∞ and −∞) is missing
+  let reduce-defined(vs) = { let r = reduce(vs); if type(r) == float and r != r { none } else { r } }
+  (__agg: true, fn: fn, col: col, reduce: reduce-defined, needs: needs, gives: gives)
+}
+
+// The positional arguments of an aggregation, checked: `names` lists them, e.g. ("col", "q").
+#let agg-args(fn, args, ..names) = {
+  let names = names.pos()
+  if args.named().len() > 0 or args.pos().len() != names.len() {
+    fail(fn, "expected " + names.join(" and ") + " as unnamed arguments, e.g. " + fn + "(\"x\"" + if names.len() > 1 { ", …" } else { "" } + ")")
+  }
+  args.pos()
 }
 
 #let is-agg(x) = type(x) == dictionary and x.at("__agg", default: false) == true
 
-#let numeric = (int, float)
-#let ordered = (int, float, str, bool, datetime)
-#let present(vs) = vs.filter(v => v != none)
+#let present(vs) = { let p = (); for v in vs { if v != none { p.push(v) } }; p }
 
 // Quantile q of a sorted array without missing values; none if it's empty.
 // Type 7 (NumPy's and R's default): linear between the closest ranks.
@@ -24,7 +33,12 @@
   let lo = calc.floor(h)
   let hi = calc.min(lo + 1, p.len() - 1)
   let (a, b) = (float(p.at(lo)), float(p.at(hi))) // floats: an int difference could overflow
-  a + (h - lo) * (b - a)
+  let f = h - lo
+  // on a rank exactly, or between equal values, the value itself; next to an infinity the
+  // usual form would give 0 × ∞ or −∞ + ∞ (NaN), so weight the ends instead
+  if f == 0 or a == b { a }
+  else if calc.abs(a) == float.inf or calc.abs(b) == float.inf { (1 - f) * a + f * b }
+  else { a + f * (b - a) }
 }
 
 #let quantile-of(vs, q) = quantile-sorted(present(vs).sorted(), q)
@@ -33,7 +47,9 @@
   let p = present(vs).map(float) // floats: int squares and sums could overflow
   if p.len() < 2 { return none }
   let m = p.sum() / p.len()
-  p.map(v => (v - m) * (v - m)).sum() / (p.len() - 1)
+  let ss = 0.0
+  for v in p { ss += (v - m) * (v - m) }
+  ss / (p.len() - 1)
 }
 
 /// Number of rows in the group, or of present values in `col`.
@@ -44,24 +60,39 @@
 }
 
 /// Sum of present values (0 for none).
-#let sum(col) = make-agg("sum", col, vs => {
-  let p = present(vs)
-  // an int sum past 64 bits, even part-way, stops Typst with a raw error; the sum of the
-  // ints' sizes bounds every partial sum (it errs on the safe side)
-  if p.filter(v => type(v) == int).map(v => calc.abs(float(v))).sum(default: 0.0) >= 9.2e18 {
-    fail("sum", "the sum of " + repr(col) + " may be too large for an integer; convert the column to float first")
-  }
-  p.sum(default: 0)
-}, needs: numeric, gives: "same")
+#let sum(..args) = {
+  let (col,) = agg-args("sum", args, "col")
+  make-agg("sum", col, vs => {
+    let p = present(vs)
+    // An int sum past 64 bits, even part-way, stops Typst with a raw error. Count times the
+    // largest size bounds every partial sum, so only when that's large is each step checked.
+    // (A column's values are all ints or all floats; floats can't overflow.)
+    if p.len() == 0 or int not in p.map(type) { return p.sum(default: 0) }
+    if p.len() * calc.max(calc.abs(float(calc.min(..p))), calc.abs(float(calc.max(..p)))) < 9.2e18 { return p.sum() }
+    let (lo, hi) = (-9223372036854775807 - 1, 9223372036854775807)
+    let s = 0
+    for v in p {
+      if (v > 0 and s > hi - v) or (v < 0 and s < lo - v) {
+        fail("sum", "the sum of " + repr(col) + " is too large for an integer; convert the column to float first")
+      }
+      s += v
+    }
+    s
+  }, needs: numeric, gives: "same")
+}
 
 /// Mean of present values (`none` for none).
-#let mean(col) = make-agg("mean", col, vs => {
-  let p = present(vs)
-  if p.len() == 0 { none } else { p.map(float).sum() / p.len() }
-}, needs: numeric, gives: float)
+#let mean(..args) = {
+  let (col,) = agg-args("mean", args, "col")
+  make-agg("mean", col, vs => {
+    let p = present(vs)
+    if p.len() == 0 { none } else { p.map(float).sum() / p.len() }
+  }, needs: numeric, gives: float)
+}
 
 /// Quantile `q` (0 to 1) of present values, type 7 (NumPy's and R's default).
-#let quantile(col, q) = {
+#let quantile(..args) = {
+  let (col, q) = agg-args("quantile", args, "col", "q")
   if type(q) not in numeric or (type(q) == float and q != q) or q < 0 or q > 1 {
     fail("quantile", "q must be a number from 0 to 1")
   }
@@ -69,35 +100,41 @@
 }
 
 /// Median of present values.
-#let median(col) = make-agg("median", col, vs => quantile-of(vs, 0.5), needs: numeric, gives: float)
+#let median(..args) = make-agg("median", agg-args("median", args, "col").first(), vs => quantile-of(vs, 0.5), needs: numeric, gives: float)
 
 /// Sample variance (n − 1) of present values; `none` for fewer than two.
-#let var(col) = make-agg("var", col, variance-of, needs: numeric, gives: float)
+#let var(..args) = make-agg("var", agg-args("var", args, "col").first(), variance-of, needs: numeric, gives: float)
 
 /// Sample standard deviation (n − 1) of present values; `none` for fewer than two.
-#let sd(col) = make-agg("sd", col, vs => {
+#let sd(..args) = make-agg("sd", agg-args("sd", args, "col").first(), vs => {
   let v = variance-of(vs)
   if v == none { none } else { calc.sqrt(v) }
 }, needs: numeric, gives: float)
 
 /// Smallest present value.
-#let min(col) = make-agg("min", col, vs => present(vs).sorted().at(0, default: none), needs: ordered, gives: "same")
+#let min(..args) = make-agg("min", agg-args("min", args, "col").first(), vs => present(vs).sorted().at(0, default: none), needs: sortable, gives: "same")
 
 /// Largest present value.
-#let max(col) = make-agg("max", col, vs => present(vs).sorted().at(-1, default: none), needs: ordered, gives: "same")
+#let max(..args) = make-agg("max", agg-args("max", args, "col").first(), vs => present(vs).sorted().at(-1, default: none), needs: sortable, gives: "same")
 
 /// Number of distinct present values (-0.0 and 0.0 count as one).
-// via dictionary keys: `dedup` compares every pair, which is quadratic
-#let n-unique(col) = make-agg("n-unique", col, vs => present(vs).map(v => (key-of((v,)), none)).to-dict().len(), gives: int)
+// via dictionary keys (`dedup` compares every pair, which is quadratic). A column holds one
+// type, and dates are already unified with datetimes, so `repr` tells values apart.
+#let n-unique(..args) = make-agg("n-unique", agg-args("n-unique", args, "col").first(), vs => {
+  let ks = present(vs).map(repr)
+  let u = ks.zip(ks).to-dict()
+  u.len() - if "0.0" in u and "-0.0" in u { 1 } else { 0 }
+}, gives: int)
 
 /// First present value.
-#let first(col) = make-agg("first", col, vs => present(vs).at(0, default: none), gives: "same")
+#let first(..args) = make-agg("first", agg-args("first", args, "col").first(), vs => present(vs).at(0, default: none), gives: "same")
 
 /// Last present value.
-#let last(col) = make-agg("last", col, vs => present(vs).at(-1, default: none), gives: "same")
+#let last(..args) = make-agg("last", agg-args("last", args, "col").first(), vs => present(vs).at(-1, default: none), gives: "same")
 
 /// A custom aggregation: `f` gets the group's values of `col` (including `none`).
-#let agg(col, f) = {
+#let agg(..args) = {
+  let (col, f) = agg-args("agg", args, "col", "f")
   if type(f) != function { fail("agg", "expected a function of the group's values") }
   make-agg("agg", col, f)
 }

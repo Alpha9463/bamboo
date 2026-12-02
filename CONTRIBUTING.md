@@ -110,6 +110,11 @@ Checked in review:
   is quadratic too. Use a `for` loop inside the outer closure.
 - **Sort with flat keys.** Comparing nested arrays is about 100× slower than flat
   ones, so build one flat key array per row.
+- **Avoid a closure call per cell in hot paths.** Typst memoises every closure call and
+  keeps about 1 KB per call, so `col.map(v => …)` over a large column costs memory as
+  well as time. Prefer a `for` loop or a built-in that takes no closure (`.map(repr)`,
+  `.map(float)`, `zip`, `join`, `in`, `sorted`, `calc.min(..xs)`); this cut `describe`
+  from 1 GB to 125 MB at 50k rows.
 - **Don't use `dedup` on data.** It compares every pair of values, so it is quadratic;
   count distinct values through dictionary keys instead. It is fine on short lists
   such as column names.

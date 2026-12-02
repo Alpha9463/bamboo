@@ -1,4 +1,4 @@
-#import "frame.typ": fail, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, all-missing, unify-dates, label-of, type-name, check-times
+#import "frame.typ": fail, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, key-ids, all-missing, unify-dates, label-of, type-name, check-times, numeric, sortable, no-named, expect-unique
 #import "agg.typ": is-agg
 
 // Makes a verb usable both ways: `verb(t, ..args)` applies it now;
@@ -15,10 +15,6 @@
     expect-frame(name, pos.first())
   }
   else { t => { expect-frame(name, t); impl(t, ..args) } }
-}
-
-#let no-named(fn, args) = if args.named().len() > 0 {
-  fail(fn, "unexpected argument " + repr(args.named().keys().first()))
 }
 
 /// Applies steps in order: `pipe(t, filter(r => r.x > 0), sort("x"))`.
@@ -38,7 +34,7 @@
   no-named("select", names)
   let names = names.pos()
   expect-columns("select", t, names)
-  if names.dedup().len() != names.len() { fail("select", "a column is listed twice") }
+  expect-unique("select", names)
   make(names.map(n => (n, t.schema.at(n))).to-dict(), names.map(n => (n, t.cols.at(n))).to-dict(), t.n)
 })
 
@@ -47,8 +43,7 @@
   no-named("drop", names)
   let names = names.pos()
   expect-columns("drop", t, names)
-  let keep = t.cols.keys().filter(n => n not in names)
-  make(keep.map(n => (n, t.schema.at(n))).to-dict(), keep.map(n => (n, t.cols.at(n))).to-dict(), t.n)
+  select(t, ..t.cols.keys().filter(n => n not in names))
 })
 
 /// Renames columns, written `new: "old"`. Column order is kept.
@@ -99,7 +94,6 @@
   make(t.schema + new.schema, t.cols + new.cols, t.n)
 })
 
-#let sortable = (int, float, str, bool, datetime)
 
 /// Sorts rows by one or more columns, ascending or with `desc: true` descending. Missing
 /// values go last either way; equal rows keep their order.
@@ -118,15 +112,16 @@
   // with flags and index flipped, then reverses: values descend, missing values
   // still come last, and ties keep their original order.
   let (present, missing, sign) = if desc { (1, 0, -1) } else { (0, 1, 1) }
-  let keyed = range(t.n).map(i => {
-    let k = ()
-    for c in cols {
-      let v = c.at(i)
-      k += if v == none { (missing, 0) } else { (present, v) }
-    }
-    k + (sign * i, i)
-  })
-  let order = keyed.sorted().map(k => k.last())
+  // a column without missing values needs no flag, so its key part is the column itself
+  let parts = ()
+  for c in cols {
+    if none not in c { parts.push(c); continue }
+    let (f, v) = ((), ())
+    for x in c { if x == none { f.push(missing); v.push(0) } else { f.push(present); v.push(x) } }
+    parts += (f, v)
+  }
+  let order = ()
+  for k in array.zip(..parts, range(0, sign * t.n, step: sign), range(t.n)).sorted() { order.push(k.last()) }
   take(t, if desc { order.rev() } else { order })
 })
 
@@ -149,26 +144,21 @@
   take(t, range(calc.max(0, t.n - count-arg("tail", n)), t.n))
 })
 
-/// Groups rows by the named key columns and computes one row per group,
-/// e.g. `group-by(t, "region", total: sum("revenue"), n: count())`.
-/// Groups are sorted by their keys (missing keys last) when every key column can be
-/// sorted (int, float, str, bool, datetime); otherwise they keep first-seen order.
-/// With no keys, the whole frame is one group.
-#let group-by = verb("group-by", (t, ..args) => {
-  let keys = args.pos()
-  let aggs = args.named()
-  expect-columns("group-by", t, keys)
-  if keys.dedup().len() != keys.len() { fail("group-by", "a key column is listed twice") }
-  if aggs.len() == 0 { fail("group-by", "name at least one aggregation, e.g. total: bamboo.sum(\"x\")") }
+// group-by, reporting errors as `fn` (pivot uses it too).
+#let group-impl(fn, t, keys, aggs) = {
+  if keys.any(is-agg) { fail(fn, "aggregations need names, e.g. n: bamboo.count()") }
+  expect-columns(fn, t, keys)
+  expect-unique(fn, keys, what: "a key column")
+  if aggs.len() == 0 { fail(fn, "name at least one aggregation, e.g. total: bamboo.sum(\"x\")") }
   for (name, a) in aggs {
-    if not is-agg(a) { fail("group-by", repr(name) + " must be an aggregation such as bamboo.sum(\"x\"), found " + type-name(a)) }
-    if name in keys { fail("group-by", repr(name) + " is already a key column") }
+    if not is-agg(a) { fail(fn, repr(name) + " must be an aggregation such as bamboo.sum(\"x\"), found " + type-name(a)) }
+    if name in keys { fail(fn, repr(name) + " is already a key column") }
     if a.col != none {
-      expect-columns("group-by", t, (a.col,))
+      expect-columns(fn, t, (a.col,))
       let ty = t.schema.at(a.col)
       // an all-missing column is typed str but stands for any type
       if a.needs != none and ty not in a.needs and not all-missing(t.cols.at(a.col)) {
-        fail("group-by", a.fn + "(" + repr(a.col) + ") needs a column of type " + a.needs.map(repr).join(" or ") + ", but it has type " + repr(ty))
+        fail(fn, a.fn + "(" + repr(a.col) + ") needs a column of type " + a.needs.map(repr).join(" or ") + ", but it has type " + repr(ty))
       }
     }
   }
@@ -179,7 +169,7 @@
   let key-cols = keys.map(k => t.cols.at(k))
   let groups = (:)
   if keys.len() > 0 {
-    for (i, id) in array.zip(..key-cols).map(key-of).enumerate() {
+    for (i, id) in key-ids(t, keys).enumerate() {
       if id in groups { groups.at(id).push(i) } else { groups.insert(id, (i,)) }
     }
   }
@@ -196,7 +186,7 @@
     }
     out.insert(name, vals.map(a.reduce))
   }
-  let result = build("group-by", out, members.len())
+  let result = build(fn, out, members.len())
   for k in keys { result.schema.insert(k, t.schema.at(k)) } // keep key types even if every key is missing
   for (name, a) in aggs {
     if a.gives == none or not all-missing(result.cols.at(name)) { continue }
@@ -209,9 +199,15 @@
       result.cols.insert(name, result.cols.at(name).map(v => if v == none { none } else { float(v) }))
     }
   }
-  let sortable = (int, float, str, bool, datetime)
   if keys.len() > 0 and keys.all(k => t.schema.at(k) in sortable) { sort(result, ..keys) } else { result }
-})
+}
+
+/// Groups rows by the named key columns and computes one row per group,
+/// e.g. `group-by(t, "region", total: sum("revenue"), n: count())`.
+/// Groups are sorted by their keys (missing keys last) when every key column can be
+/// sorted (int, float, str, bool, datetime); otherwise they keep first-seen order.
+/// With no keys, the whole frame is one group.
+#let group-by = verb("group-by", (t, ..args) => group-impl("group-by", t, args.pos(), args.named()))
 
 /// Spreads long data into a wide table: one row per combination of the `index`
 /// columns, one new column per distinct value of `columns` (named after it), each
@@ -225,17 +221,12 @@
   if not is-agg(value) { fail("pivot", "value must be an aggregation, e.g. value: bamboo.sum(\"sales\")") }
   expect-columns("pivot", t, index + (columns,))
   if columns in index { fail("pivot", repr(columns) + " can't be both an index column and the columns column") }
-  if index.dedup().len() != index.len() { fail("pivot", "an index column is listed twice") }
-  if value.col != none {
-    expect-columns("pivot", t, (value.col,))
-    let ty = t.schema.at(value.col)
-    if value.needs != none and ty not in value.needs and not all-missing(t.cols.at(value.col)) {
-      fail("pivot", value.fn + "(" + repr(value.col) + ") needs a column of type " + value.needs.map(repr).join(" or ") + ", but it has type " + repr(ty))
-    }
-  }
+  expect-unique("pivot", index, what: "an index column")
   if none in t.cols.at(columns) { fail("pivot", "column " + repr(columns) + " has missing values; filter or replace them first") }
-  let vname = "__pivot-value"
-  let g = group-by(t, ..index, columns, ..((vname): value))
+  // the values' column while grouping, named so errors read well and it can't clash
+  let vname = "value"
+  while vname in index or vname == columns { vname += "_" }
+  let g = group-impl("pivot", t, index + (columns,), ((vname): value))
 
   // new columns, in sorted order of their values when those can be sorted
   let col-keys = (:)
@@ -267,7 +258,7 @@
   }
   let n = rows-of.len()
   let vty = g.schema.at(vname)
-  if fill != none and not all-missing(gv) and type(fill) != vty and not (type(fill) in (int, float) and vty in (int, float)) {
+  if fill != none and not all-missing(gv) and type(fill) != vty and not (type(fill) in numeric and vty in numeric) {
     fail("pivot", "fill has type " + type-name(fill) + ", but the values have type " + repr(vty))
   }
   let out = index.zip(index-out).to-dict() + labels.zip(cells).to-dict()
@@ -301,7 +292,7 @@
   for (name, value) in fills {
     if value == none { fail("fill-missing", "the fill value for " + repr(name) + " is none") }
     let (ty, vt) = (t.schema.at(name), type(value))
-    if vt != ty and not (vt in (int, float) and ty in (int, float)) and not all-missing(t.cols.at(name)) {
+    if vt != ty and not (vt in numeric and ty in numeric) and not all-missing(t.cols.at(name)) {
       fail("fill-missing", "column " + repr(name) + " has type " + repr(ty) + ", but the fill value has type " + type-name(value))
     }
     // a column with nothing to fill keeps its values and type (also with zero rows)
@@ -321,7 +312,7 @@
   if names.len() == 0 { return take(t, range(calc.min(1, t.n))) }
   let seen = (:)
   let keep = ()
-  for (i, id) in array.zip(..names.map(n => t.cols.at(n))).map(key-of).enumerate() {
+  for (i, id) in key-ids(t, names).enumerate() {
     if id not in seen { seen.insert(id, none); keep.push(i) }
   }
   take(t, keep)
@@ -337,7 +328,7 @@
   let cols = cols.pos()
   if cols.len() == 0 { fail("unpivot", "name the columns to turn into rows") }
   expect-columns("unpivot", t, cols)
-  if cols.dedup().len() != cols.len() { fail("unpivot", "a column is listed twice") }
+  expect-unique("unpivot", cols)
   for (arg, v) in (names-to: names-to, values-to: values-to) {
     if type(v) != str { fail("unpivot", arg + " must be a column name") }
   }
@@ -348,21 +339,16 @@
   if names-to == values-to { fail("unpivot", "names-to and values-to must differ") }
   // with no rows every column is empty, so the schema is all there is to go on
   let types = cols.filter(c => t.n == 0 or not all-missing(t.cols.at(c))).map(c => t.schema.at(c)).dedup()
-  if types.len() > 1 and not types.all(ty => ty in (int, float)) {
+  if types.len() > 1 and not types.all(ty => ty in numeric) {
     fail("unpivot", "the columns have different types (" + types.map(repr).join(", ") + ")")
   }
-  let out = ids.map(k => (k, ())).to-dict() + ((names-to): (), (values-to): ())
-  let (id-cols, val-cols) = (ids.map(k => t.cols.at(k)), cols.map(c => t.cols.at(c)))
-  for i in range(t.n) {
-    for (j, c) in cols.enumerate() {
-      for (k, col) in ids.zip(id-cols) { out.at(k).push(col.at(i)) }
-      out.at(names-to).push(c)
-      out.at(values-to).push(val-cols.at(j).at(i))
-    }
-  }
-  let result = build("unpivot", out, t.n * cols.len())
-  for k in ids { result.schema.insert(k, t.schema.at(k)) }
-  result.schema.insert(names-to, str)
+  // each input row's index once per named column; zip + join interleave without a per-row closure
+  let rep = array.zip(..cols.map(_ => range(t.n))).join(default: ())
+  let out = take(t, rep).cols
+  for c in cols { _ = out.remove(c) }
+  out.insert(names-to, cols * t.n)
+  out.insert(values-to, array.zip(..cols.map(c => t.cols.at(c))).join(default: ()))
+  let result = build("unpivot", out, rep.len(), types: ids.map(k => (k, t.schema.at(k))).to-dict() + ((names-to): str))
   if all-missing(result.cols.at(values-to)) and types.len() > 0 {
     result.schema.insert(values-to, if types.len() == 1 { types.first() } else { float })
   }
@@ -390,38 +376,38 @@
 
   // Index the right rows by key. Missing keys never match (as in SQL). Keys are
   // built with zip, never by passing whole columns to a per-row function.
-  let key-ids(t) = array.zip(..on.map(k => t.cols.at(k))).map(kv => if none in kv { none } else { key-of(kv) })
-  let lids = key-ids(left)
+  let ids(t) = {
+    let out = ()
+    for (kv, id) in array.zip(..on.map(k => t.cols.at(k))).zip(key-ids(t, on)) { out.push(if none in kv { none } else { id }) }
+    out
+  }
+  let lids = ids(left)
   let index = (:)
-  for (j, id) in key-ids(right).enumerate() {
+  for (j, id) in ids(right).enumerate() {
     if id == none { continue }
     if id in index { index.at(id).push(j) } else { index.insert(id, (j,)) }
   }
-  let matches(i) = {
-    let id = lids.at(i)
-    if id == none { () } else { index.at(id, default: ()) }
-  }
 
   if how in ("semi", "anti") {
-    return take(left, range(left.n).filter(i => (matches(i).len() > 0) == (how == "semi")))
+    let keep = ()
+    for (i, id) in lids.enumerate() { if (id != none and id in index) == (how == "semi") { keep.push(i) } }
+    return take(left, keep)
   }
 
-  // Row pairs (left index, right index); `none` marks the side without a match.
-  let pairs = ()
+  // Row index pairs; `none` marks the side without a match.
+  let (li, ri) = ((), ())
   let used = (:)
-  for i in range(left.n) {
-    let ms = matches(i)
-    for j in ms { pairs.push((i, j)) }
-    if ms.len() == 0 and how != "inner" { pairs.push((i, none)) }
+  for (i, id) in lids.enumerate() {
+    let ms = if id == none { () } else { index.at(id, default: ()) }
+    for j in ms { li.push(i); ri.push(j) }
+    if ms.len() == 0 and how != "inner" { li.push(i); ri.push(none) }
     if how == "full" { for j in ms { used.insert(str(j), true) } }
   }
   if how == "full" {
-    for j in range(right.n) { if str(j) not in used { pairs.push((none, j)) } }
+    for j in range(right.n) { if str(j) not in used { li.push(none); ri.push(j) } }
   }
 
-  let pick(col, idx) = idx.map(i => if i == none { none } else { col.at(i) })
-  let li = pairs.map(p => p.first())
-  let ri = pairs.map(p => p.last())
+  let pick(col, idx) = { let o = (); for i in idx { o.push(if i == none { none } else { col.at(i) }) }; o }
   let schema = (:)
   let cols = (:)
   for (k, c) in left.cols {
@@ -430,7 +416,8 @@
     schema.insert(k, if from-right { right.schema.at(k) } else { left.schema.at(k) })
     // Unmatched right rows (full join) take their key values from the right.
     // a date-only key joined to a datetime key would mix the two, so dates become midnight
-    let vals = if k in on { pairs.map(((i, j)) => if i == none { right.cols.at(k).at(j) } else { c.at(i) }) } else { pick(c, li) }
+    let vals = pick(c, li)
+    if k in on and how == "full" { let rc = right.cols.at(k); for (n, (i, j)) in li.zip(ri).enumerate() { if i == none { vals.at(n) = rc.at(j) } } }
     if k in on and schema.at(k) == datetime { check-times("join", k, vals); vals = unify-dates(vals) }
     cols.insert(k, vals)
   }
@@ -441,7 +428,7 @@
     schema.insert(name, right.schema.at(k))
     cols.insert(name, pick(c, ri))
   }
-  make(schema, cols, pairs.len())
+  make(schema, cols, li.len())
 }
 
 /// Joins two frames on key columns: `join(left, right, on: "id", how: "left")`.
@@ -478,13 +465,18 @@
   let cols = (:)
   for n in names {
     // the type from the frames where the column has values; ints and floats make floats
-    let types = frames.filter(f => not all-missing(f.cols.at(n))).map(f => f.schema.at(n)).dedup()
+    // loops, not closures over frames: a closure call hashes its frame argument
+    let (types, vals) = ((), ())
+    for f in frames {
+      let c = f.cols.at(n)
+      if not all-missing(c) and f.schema.at(n) not in types { types.push(f.schema.at(n)) }
+      vals += c
+    }
     let ty = if types.len() == 0 { first.schema.at(n) }
       else if types.len() == 1 { types.first() }
-      else if types.all(t => t in (int, float)) { float }
+      else if types.all(t => t in numeric) { float }
       else { fail("concat", "column " + repr(n) + " has different types (" + types.map(repr).join(", ") + ")") }
-    let vals = frames.map(f => f.cols.at(n)).join()
-    if ty == float { vals = vals.map(v => if type(v) == int { float(v) } else { v }) }
+    if ty == float and int in vals.map(type) { vals = vals.map(v => if type(v) == int { float(v) } else { v }) }
     if ty == datetime { check-times("concat", n, vals); vals = unify-dates(vals) }
     schema.insert(n, ty)
     cols.insert(n, vals)

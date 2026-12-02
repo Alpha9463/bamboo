@@ -58,3 +58,11 @@
 #assert.eq(bb.nrow(df), 2)
 #assert.eq(bb.col(bb.sort(df, "k"), "k").map(v => v.hour()), (0, 5))
 #assert.eq(bb.nrow(bb.group-by(df, "k", n: bb.count())), 2)
+// A plain date key matches midnight on that day, in every join kind.
+#let dl = bb.from-cols((d: (datetime(year: 2024, month: 1, day: 1), datetime(year: 2024, month: 1, day: 2)), l: (1, 2)))
+#let dr = bb.from-cols((d: (datetime(year: 2024, month: 1, day: 1, hour: 0, minute: 0, second: 0), datetime(year: 2024, month: 1, day: 3, hour: 0, minute: 0, second: 0)), r: (10, 30)))
+#assert.eq(bb.col(bb.join(dl, dr, on: "d"), "r"), (10,))
+#assert.eq(bb.col(bb.join(dl, dr, on: "d", how: "left"), "r"), (10, none))
+#assert.eq(bb.nrow(bb.join(dl, dr, on: "d", how: "full")), 3)
+#assert.eq(bb.col(bb.join(dl, dr, on: "d", how: "semi"), "l"), (1,))
+#assert.eq(bb.col(bb.join(dl, dr, on: "d", how: "anti"), "l"), (2,))

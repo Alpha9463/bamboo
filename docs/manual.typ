@@ -81,6 +81,8 @@ resolved inside the package. The examples in this manual use a small file of mon
 
 / Frames: A frame is a table of named columns of equal length. It is an opaque value: create
   and read it only through bamboo's functions, so its layout can change between versions.
+  Use `bb.table(t)` to show it, `bb.nrow(t)` to count rows and `bb.rows(t)` to loop: `#t`,
+  `t.len()` and `for r in t` see the internal dictionary instead.
 / Types: Every column has one type, shown by `bb.schema`: `int`, `float`, `bool`, `str`,
   `datetime` (dates and date-times), or whatever values you put in yourself. Integers and
   floats in one column become floats; other mixtures are errors, and so are times of day
@@ -97,8 +99,8 @@ resolved inside the package. The examples in this manual use a small file of mon
   reject infinity and NaN with an error naming the column. They compute with centred values,
   so data far from zero, such as years or timestamps, keeps its precision.
 / Size: all operations take time roughly proportional to the number of rows. At 100,000 rows,
-  loading a CSV file takes about a second, most operations 0.2 to 2 seconds, and `describe`
-  of ten columns about 2.5 seconds (measured on a laptop; see `bench/` in the repository).
+  loading a CSV file takes under a second, most operations 0.2 to 0.8 seconds, and `corr`
+  of five columns about 1.5 seconds (measured on a laptop; see `bench/` in the repository).
   Show summaries rather than whole tables: laying out thousands of table rows
   is slow in any Typst document.
 
@@ -115,7 +117,10 @@ resolved inside the package. The examples in this manual use a small file of mon
   - `na`: cell values that mean missing.
   - `delimiter`: one ASCII character, e.g. `";"` or `"\t"`.
   - `engine`: `"plugin"` (fast) or `"typst"` (pure Typst). Both give the same results and
-    errors; only messages about malformed CSV are worded differently.
+    errors, except that malformed CSV (e.g. a row with too few fields) stops with Typst's
+    own `csv()` error.
+  Values are read as written: spaces are not trimmed, so `"East "` and `"East"` are
+  different groups; clean them with `mutate`, e.g. `region: r => r.region.trim()`.
   Error messages count the header as row 1 and skip blank lines.
 ]
 
@@ -145,7 +150,12 @@ resolved inside the package. The examples in this manual use a small file of mon
   Column names (in order), column types (a dictionary), the number of rows, and whether a
   value is a frame.
 ]
-#fn("col(t, name)")[One column's values as an array, with `none` for missing values.]
+#fn("col(t, name, missing: none)")[
+  A column's values as an array, with `none` for missing values: `bb.col(t, "x")`. Given an
+  array of names it returns one array per name (also for one name), ready to spread into a
+  plot. `missing` sets what missing values become; Lilaq leaves `float.nan` out, so plot
+  with `lq.plot(..bb.col(t, ("x", "y"), missing: float.nan))`.
+]
 #fn("rows(t)")[
   The rows as an array of dictionaries, for packages that take rows (CeTZ-Plot, keisen) or
   for your own loops.
@@ -219,7 +229,8 @@ resolved inside the package. The examples in this manual use a small file of mon
   sorted; otherwise they keep first-seen order. With no keys, the whole frame is one group.
 ]
 
-Aggregations skip missing values:
+Aggregations skip missing values, and a result with no defined value (such as the mean of
+$infinity$ and $-infinity$) is missing:
 
 #block(breakable: false, table(columns: 2, stroke: none, inset: 4pt,
   [`count()`, `count(col)`], [rows in the group, or present values of `col`],
@@ -248,8 +259,8 @@ Aggregations skip missing values:
   new column per distinct value of `columns` (named after the value), each cell the `value`
   aggregation over the matching rows. Combinations without rows get `fill`, which must have
   the same type as the values (integers and floats may mix). New columns are named after
-  the values: text as is, numbers through `str` (so `1.0` gives `1`), dates as
-  `2025-03-01`, content by its text.
+  the values: text as is, numbers through `str` (so `1.0` gives `1`, and `-1` keeps an
+  ASCII minus), dates as `2025-03-01`, content by its text.
 ]
 
 #example(```
@@ -345,23 +356,25 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 
 = Tables and plots
 
+The plots use #link("https://typst.app/universe/package/lilaq")[Lilaq], imported with
+`#import "@preview/lilaq:0.6.0" as lq`.
+
 #fn("table(t, format: (:), digits: none, max-rows: 50, ..args)")[
   Renders a frame with Typst's `table()`; the header repeats on every page.
   - `format`: per-column functions from value to content, e.g. `(price: v => [\$#v])`. They
     also receive `none` for missing values.
   - `digits`: decimals shown for float columns, e.g. `digits: 2` shows `2.50`; digits beyond
     about 15 significant figures are cut rather than rounded. A `format` function for a
-    column takes precedence.
+    column replaces it, so round there too, e.g. `v => [\$#calc.round(v, digits: 2)]`.
+  - Number columns are right-aligned unless you pass `align`. Wide frames such as
+    `describe` output fit better in smaller text: `#set text(size: 8pt)` before the table.
   - `max-rows`: rows shown before a "… more rows" line (`none` shows all).
   - Named arguments such as `columns`, `align` and `stroke` go to `table()`; style it further
     with `show` and `set` rules as usual.
 ]
 
-#fn("cols(t, ..names)")[
-  The named columns as arrays, ready to spread into a plot: `lq.plot(..bb.cols(t, "x", "y"))`.
-  Missing values in number columns (and all-missing columns) become `float.nan`, which Lilaq
-  leaves out.
-]
+Plot columns with `bb.col` (see Inspecting frames), passing `missing: float.nan` when they
+have gaps.
 
 #example(```
 #let monthly = bb.pipe(sales,
@@ -369,7 +382,7 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
   bb.group-by("month", units: bb.sum("units")),
 )
 #lq.diagram(width: 10cm, height: 4cm, xlabel: [Month], ylabel: [Units],
-  lq.plot(..bb.cols(monthly, "month", "units"), mark: "o"),
+  lq.plot(..bb.col(monthly, ("month", "units")), mark: "o"),
 )
 ```)
 
@@ -385,7 +398,7 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 #example(```
 #let h = bb.hist(sales, "units", bins: (0, 40, 80, 120, 160, 200))
 #lq.diagram(width: 10cm, height: 4cm, xlabel: [Units per order], ylabel: [Orders],
-  lq.bar(..bb.cols(h, "start", "count"), align: left, width: 40),
+  lq.bar(..bb.col(h, ("start", "count")), align: left, width: 40),
 )
 ```)
 

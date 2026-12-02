@@ -49,3 +49,7 @@
 // A linebreak in a content label is one space.
 #import "/src/frame.typ": label-of
 #assert.eq(label-of([a \ b]), "a b")
+// Errors name pivot, and an input column called "value" doesn't clash.
+#assert(catch(() => bb.pivot(bb.from-cols((k: ("a", "b"), x: (1, 2))), columns: "k", value: bb.agg("x", vs => if vs.first() == 1 { 1 } else { "two" }))).contains("bamboo.pivot: column \"value\" mixes int and str"))
+#assert.eq(bb.names(bb.pivot(bb.from-cols((value: ("a", "b"), x: (1, 2))), columns: "value", value: bb.sum("x"))), ("a", "b"))
+#assert(catch(() => bb.pivot(bb.from-cols((k: ("a",), x: ("s",))), columns: "k", value: bb.sum("x"))).contains("bamboo.pivot: sum(\"x\") needs a column of type int or float"))

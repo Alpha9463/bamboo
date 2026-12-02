@@ -40,12 +40,12 @@ What it covers:
   anti). Every verb works directly or as a step in `pipe`; `concat(a, b, …)` stacks frames.
 - **Cleaning:** `drop-missing`, `fill-missing` and `distinct`.
 - **Statistics:** `describe`, `corr` and `ols` (least squares with standard errors and R²).
-- **Output:** `table` renders a frame (`digits: 2` for fixed decimals); `cols`, `hist` and `box-stats` feed
+- **Output:** `table` renders a frame (`digits: 2` for fixed decimals); `col`, `hist` and `box-stats` feed
   [Lilaq](https://typst.app/universe/package/lilaq) plots.
 
 Every operation takes time roughly proportional to the number of rows. At 100,000 rows, loading
-takes about a second, most operations 0.2 to 2 seconds, and `describe` of ten columns
-about 2.5 seconds.
+takes under a second, most operations 0.2 to 0.8 seconds, and `corr` of five columns
+about 1.5 seconds.
 
 ## Documentation
 

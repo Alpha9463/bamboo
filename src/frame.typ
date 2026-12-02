@@ -10,6 +10,16 @@
 
 #let fail(fn, msg) = panic("bamboo." + fn + ": " + msg)
 
+#let numeric = (int, float)
+#let sortable = (int, float, str, bool, datetime)
+
+#let no-named(fn, args) = if args.named().len() > 0 {
+  fail(fn, "unexpected argument " + repr(args.named().keys().first()))
+}
+
+// `names` is a short list of argument names, so `dedup` (quadratic) is fine here.
+#let expect-unique(fn, names, what: "a column") = if names.dedup().len() != names.len() { fail(fn, what + " is listed twice") }
+
 #let expect-frame(fn, x) = if not is-frame(x) {
   fail(fn, "expected frame, found " + type-name(x))
 }
@@ -67,13 +77,27 @@
 // and a plain date the same key as midnight on that day.
 #let key-of(kv) = repr(kv.map(v => if type(v) == float { v + 0.0 } else if type(v) == datetime and is-date(v) { midnight(v) } else { v }))
 
+// Each row's key (over the named columns) as a string, built with native `repr` rather
+// than a closure per row; float and datetime columns are normalised first, as in `key-of`.
+#let key-ids(t, names) = {
+  let cols = names.map(n => {
+    let (c, ty) = (t.cols.at(n), t.schema.at(n))
+    if ty != float and ty != datetime { return c }
+    let out = ()
+    for v in c { out.push(if v == none { v } else if ty == float { v + 0.0 } else if is-date(v) { midnight(v) } else { v }) }
+    out
+  })
+  if cols.len() == 1 { cols.first().map(repr) } else { array.zip(..cols).map(repr) }
+}
+
 // A value as a column or group name: text as is, numbers via str, dates displayed,
 // content as its plain text where it has one, anything else via repr.
 #let label-of(k) = {
   let plain(c) = if c.has("text") { c.text } else if c.has("body") { plain(c.body) }
-    else if c.has("children") { c.children.map(plain).join(default: "") } else if c.func() in ([ ].func(), linebreak) { " " }
+    else if c.has("children") { c.children.map(plain).join(default: "") } else if c.has("child") { plain(c.child) } else if c.func() in ([ ].func(), linebreak) { " " }
     else if c.func() == smartquote { if c.at("double", default: true) { "\"" } else { "'" } } else { repr(c) }
-  if type(k) == str { k } else if type(k) in (int, float) { str(k) } else if type(k) == datetime { k.display() }
+  // str() writes negative numbers with "−" (U+2212); labels use "-" so they can be typed
+  if type(k) == str { k } else if type(k) in (int, float) { str(k).replace("−", "-") } else if type(k) == datetime { k.display() }
   else if type(k) == content { plain(k).replace(regex(" {2,}"), " ") } else { repr(k) }
 }
 
@@ -83,20 +107,32 @@
 #let make(schema, cols, n) = (__bamboo: tag, schema: schema, cols: cols, n: n)
 
 // Builds a frame from equal-length columns, inferring each column's type.
-#let build(fn, cols, n) = {
+#let build(fn, cols, n, types: (:)) = {
   let schema = (:)
   let out = (:)
   for (name, values) in cols {
+    // columns copied from a typed frame keep their type without a pass over the values
+    if name in types { schema.insert(name, types.at(name)); out.insert(name, values); continue }
     let t = infer-type(fn, name, values)
     schema.insert(name, t)
-    out.insert(name, if t == float { values.map(v => if type(v) == int { float(v) } else { v }) }
+    out.insert(name, if t == float and int in values.map(type) { values.map(v => if type(v) == int { float(v) } else { v }) }
       else if t == datetime { unify-dates(values) } else { values })
   }
   make(schema, out, n)
 }
 
 // Keeps the rows at `idx`, in that order.
-#let take(t, idx) = make(t.schema, t.cols.pairs().map(((k, v)) => (k, idx.map(i => v.at(i)))).to-dict(), idx.len())
+// A `for` loop, not `idx.map(i => v.at(i))`: Typst memoises every closure call, so a
+// closure per cell costs time and, above all, memory.
+#let take(t, idx) = {
+  let cols = (:)
+  for (k, v) in t.cols {
+    let out = ()
+    for i in idx { out.push(v.at(i)) }
+    cols.insert(k, out)
+  }
+  make(t.schema, cols, idx.len())
+}
 
 /// Builds a frame from a dictionary of equal-length arrays: `(x: (1, 2), y: (3.5, none))`.
 #let from-cols(cols) = {
@@ -134,11 +170,24 @@
 /// Number of rows.
 #let nrow(t) = { expect-frame("nrow", t); t.n }
 
-/// One column's values, with `none` for missing values.
-#let col(t, name) = {
+/// A column's values as an array: `col(t, "x")`. Given an array of names, one array per
+/// name (also for one name), ready to spread into a plot. `missing` is what missing values
+/// become (default `none`); Lilaq leaves `float.nan` out, so plot with
+/// `lq.plot(..col(t, ("x", "y"), missing: float.nan))`.
+#let col(t, ..args, missing: none) = {
   expect-frame("col", t)
-  expect-columns("col", t, (name,))
-  t.cols.at(name)
+  if args.named().len() > 0 or args.pos().len() != 1 or type(args.pos().first()) not in (str, array) {
+    fail("col", "expected a column name or an array of names, e.g. col(t, \"x\") or col(t, (\"x\", \"y\"))")
+  }
+  let name = args.pos().first()
+  let names = if type(name) == str { (name,) } else { name }
+  expect-columns("col", t, names)
+  let out = names.map(n => if missing == none { t.cols.at(n) } else {
+    let c = ()
+    for v in t.cols.at(n) { c.push(if v == none { missing } else { v }) }
+    c
+  })
+  if type(name) == str { out.first() } else { out }
 }
 
 /// The rows as an array of dictionaries, e.g. for CeTZ-Plot or keisen.

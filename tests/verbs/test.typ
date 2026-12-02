@@ -80,3 +80,5 @@
 #assert.eq(bb.pipe(typed, bb.rename(key: "k")), bb.rename(typed, key: "k"))
 #assert.eq(bb.pipe(typed, bb.drop("k")), bb.drop(typed, "k"))
 #assert.eq(bb.pipe(typed, bb.tail(1)), bb.tail(typed, 1))
+// Descending ties keep their order in a column without missing values.
+#assert.eq(bb.col(bb.sort(bb.from-cols((k: (1, 2, 1), i: (0, 1, 2))), "k", desc: true), "i"), (1, 0, 2))

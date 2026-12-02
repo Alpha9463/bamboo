@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Frames: `from-cols`, `from-rows`, `is-frame`, `names`, `schema`, `nrow`, `col`, `rows`.
-- `read-csv` loads a CSV file with typed columns, using the Rust plugin or a pure-Typst engine that gives identical results (only messages about malformed CSV are worded differently).
+- `read-csv` loads a CSV file with typed columns, using the Rust plugin or a pure-Typst engine that gives identical results (except that malformed CSV stops with Typst's own `csv()` error).
 - Verbs that work directly or as `pipe` steps: `select`, `drop`, `rename`, `filter`, `mutate`, `sort`, `head`, `tail`, `group-by` and `join` (inner, left, full, semi, anti).
 - Aggregations for `group-by`: `count`, `sum`, `mean`, `median`, `quantile`, `var`, `sd`, `min`, `max`, `n-unique`, `first`, `last` and custom `agg`.
 - `pivot` spreads long data into a wide table, filling each cell with an aggregation.
@@ -18,6 +18,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cleaning: `drop-missing`, `fill-missing` and `distinct`.
 - Statistics: `describe` (summary per column), `corr` (Pearson correlations), `ols` (least-squares regression with standard errors and R²).
 - Plot helpers: `hist` counts values into bins for `lq.bar`, and `box-stats` computes box-plot statistics in the form `lq.boxplot` accepts.
-- Output: `table` renders a frame with Typst's `table()` (`digits:` shows fixed decimals); `cols` hands columns to plotting packages such as Lilaq.
+- Output: `table` renders a frame with Typst's `table()` (`digits:` shows fixed decimals); `col(t, ("x", "y"), missing: float.nan)` hands columns to plotting packages such as Lilaq.
 - Rust plugin that parses CSV into typed columns (int, float, bool, date, datetime, str),
   with configurable missing-value tokens and per-column type overrides.
