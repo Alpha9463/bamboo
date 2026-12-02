@@ -162,3 +162,14 @@
 // whisker: ∞ reaches the extremes, also when the box has no width.
 #let wi = bb.box-stats(bb.from-cols((v: (1.0, 2.0, 2.0, 2.0, 3.0))), "v", whisker: float.inf)
 #assert.eq((wi.whisker-low, wi.whisker-high, wi.outliers), (1.0, 3.0, ()))
+// hist of a constant at the float limit; whiskers from an overflowing box; NumPy-exact quartiles.
+#assert.eq(bb.col(bb.hist(bb.from-cols((v: (1.7976931348623157e308,))), "v"), "count").sum(), 1)
+#assert.eq(bb.box-stats(bb.from-cols((v: (-1.7e308, -1e308, -1e308, 1e308, 1e308, 1.7e308))), "v", whisker: 0.1).outliers, (-1.7e308, 1.7e308))
+#assert.eq(bb.box-stats(bb.from-cols((v: (5.068906758901878, -3.2509183191328903))), "v", whisker: 0.5).outliers, ())
+// Both float limits give finite edges; subnormal quartiles keep exact whisker bounds.
+#for v in (1.7976931348623157e308, -1.7976931348623157e308) {
+  let h = bb.hist(bb.from-cols((v: (v,))), "v")
+  assert(bb.col(h, ("start", "end")).flatten().all(x => calc.abs(x) != float.inf))
+  assert.eq(bb.col(h, "count").sum(), 1)
+}
+#assert.eq(bb.box-stats(bb.from-cols((v: (6.6646608447007e-310, -8.9611808335e-314))), "v", whisker: 0.5).outliers, ())

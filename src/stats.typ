@@ -258,7 +258,8 @@
       // ± 0.5, unless that vanishes in rounding (huge values): then relative to the magnitude
       if lo == hi {
         let half = if lo - 0.5 == lo or hi + 0.5 == hi { calc.abs(lo) * 1e-9 } else { 0.5 }
-        (lo, hi) = (lo - half, hi + half)
+        // kept finite at the float limit, where the widening would overflow
+        (lo, hi) = (calc.max(lo - half, -1.7976931348623157e308), calc.min(hi + half, 1.7976931348623157e308))
       }
       let width = hi - lo
       range(bins + 1).map(i => if i == bins { hi }
@@ -294,7 +295,11 @@
   let (q1, q3) = (quantile-sorted(s, 0.25), quantile-sorted(s, 0.75))
   // whisker 0 reaches 0 and whisker ∞ reaches everything, even when the box's width is
   // ∞ or 0 (0 × ∞ is NaN)
-  let reach = if whisker == 0 { 0.0 } else if whisker == float.inf { float.inf } else { whisker * (q3 - q1) }
+  // (a width that overflows is halved first, so a whisker below 1 still reaches a finite
+  // distance; halving otherwise would lose bits for tiny subnormal values)
+  let w = q3 - q1
+  let reach = if whisker == 0 { 0.0 } else if whisker == float.inf { float.inf }
+    else if w == float.inf { whisker * (q3 / 2 - q1 / 2) * 2 } else { whisker * w }
   let (lo, hi) = (q1 - reach, q3 + reach)
   // one loop, not filters: a closure call per value costs memory (see CONTRIBUTING)
   let (inside, outliers) = ((), ())

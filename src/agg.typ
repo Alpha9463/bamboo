@@ -39,7 +39,8 @@
   if f == 0 or a == b { a }
   // (also when b − a overflows, for huge values of opposite sign)
   else if calc.abs(b - a) == float.inf { (1 - f) * a + f * b }
-  else { a + f * (b - a) }
+  // NumPy's form: from the nearer end, so a value meant to land on b doesn't round below it
+  else if f >= 0.5 { b - (1 - f) * (b - a) } else { a + f * (b - a) }
 }
 
 #let quantile-of(vs, q) = quantile-sorted(present(vs).sorted(), q)
