@@ -1,6 +1,6 @@
 #import "frame.typ": fail, expect-frame, expect-columns
 
-#let show-value(v) = if v == none { [–] } else if type(v) == datetime { v.display() } else { [#v] }
+#let show-value(v) = if v == none { [–] } else if type(v) == datetime { v.display() } else if type(v) == bool { if v [true] else [false] } else { [#v] }
 
 /// Renders a frame with Typst's `table()`. Its header repeats on every page.
 ///

@@ -33,3 +33,7 @@
 
 // A one-column frame renders, including truncation.
 #bb.table(bb.from-cols((x: range(5))), max-rows: 2)
+
+// Bools render as plain text, not as code.
+#let bt = bb.table(bb.from-cols((b: (true, false))))
+#assert(repr(bt).contains("[true]") and not repr(bt).contains("raw("), message: repr(bt))
