@@ -1,9 +1,362 @@
-#set document(title: "bamboo manual")
-#set page(numbering: "1")
+#import "/src/lib.typ" as bb
+#import "@preview/lilaq:0.6.0" as lq
 
-= bamboo
+#let version = toml("/typst.toml").package.version
+#set document(title: "bamboo manual", author: "Alex Anderson")
+#set page(numbering: "1", margin: (x: 2.2cm, y: 2.4cm))
+#set text(font: "Libertinus Serif", size: 10.5pt)
+#set par(justify: true)
+#set heading(numbering: "1.1")
+#show raw: set text(font: "DejaVu Sans Mono", size: 8.8pt)
+#show raw.where(block: true): block.with(fill: luma(246), inset: 8pt, radius: 3pt, width: 100%)
+#show link: set text(fill: rgb("#2f6f3e"))
 
-_Bring Any Messy Bunch Of Observations._
+// The sample data every example uses; examples see `bb`, `lq` and `sales`.
+#let sales = bb.read-csv(path("sales.csv"))
+#let scope = (bb: bb, lq: lq, sales: sales)
 
-Typed data frames for Typst. The package is in early development; this manual will document
-each function as it is released.
+// Shows an example's code, then what it produces.
+#let example(code) = {
+  let code = code.text
+  block(breakable: false, {
+    raw(code, lang: "typ", block: true)
+    block(inset: (left: 8pt), stroke: (left: 2pt + rgb("#9cc5a1")), width: 100%,
+      eval(code, mode: "markup", scope: scope))
+  })
+}
+
+// A function's signature and description.
+#let fn(sig, body) = block(above: 1.4em, breakable: true, {
+  block(sticky: true, fill: rgb("#eef5ef"), inset: 6pt, radius: 3pt, width: 100%, raw(sig, lang: "typc"))
+  body
+})
+
+#align(center)[
+  #text(28pt, weight: "bold")[bamboo]
+  #v(-0.6em)
+  #text(13pt, style: "italic")[Bring Any Messy Bunch Of Observations]
+  #v(0.2em)
+  Typed data frames for Typst · version #version · MIT license
+]
+
+#v(1em)
+bamboo loads tabular data with real types, then filters, sorts, groups, joins, reshapes and
+summarises it, and hands the result to `table()` or to
+#link("https://typst.app/universe/package/lilaq")[Lilaq] plots. CSV parsing runs in a small
+Rust (WebAssembly) plugin, which also works in the typst.app web editor; everything else is
+plain Typst.
+
+#outline(depth: 1, indent: 1em)
+
+= Getting started
+
+Import the package as a module. Several of its functions share names with Typst built-ins
+(`filter`, `sort`, `table`), so importing them with `*` would hide those.
+
+```typ
+#import "@preview/bamboo:0.1.0" as bb
+
+#let sales = bb.read-csv(path("sales.csv"))
+```
+
+`path(...)` makes Typst look for the file in _your_ project; a plain string would be
+resolved inside the package. The examples in this manual use a small file of monthly sales:
+
+#example(```
+#bb.table(sales, max-rows: 6)
+```)
+
+#block(sticky: true)[A typical analysis chains steps with `bb.pipe`:]
+
+#example(```
+#let summary = bb.pipe(sales,
+  bb.filter(r => not r.returned),
+  bb.group-by("region", units: bb.sum("units"), orders: bb.count()),
+  bb.sort("units", desc: true),
+)
+#bb.table(summary)
+```)
+
+= Concepts
+
+/ Frames: A frame is a table of named columns of equal length. It is an opaque value: create
+  and read it only through bamboo's functions, so its layout can change between versions.
+/ Types: Every column has one type, shown by `bb.schema`: `int`, `float`, `bool`, `str`,
+  `datetime` (dates and date-times), or whatever values you put in yourself. Integers and
+  floats in one column become floats; other mixtures are errors.
+/ Missing values: are `none`. Statistics skip them, sorts put them last, joins never match
+  them. A column with no values at all is typed `str` but works wherever another type is needed.
+/ Verbs: take a frame first and return a new frame (frames are never changed in place).
+  Called without the frame, a verb returns a _step_ for `bb.pipe`:
+  `bb.sort(t, "x")` and `bb.pipe(t, bb.sort("x"))` give the same result. `join` takes the
+  right-hand frame as its first argument when used as a step.
+/ Errors: name the function that failed, e.g. `bamboo.select: no column named "regoin"
+  (columns: "date", "region", …)`.
+/ Statistics: `describe`, `corr`, `ols`, `hist` and `box-stats` need finite numbers: they
+  reject infinity and NaN with an error naming the column. They compute with centred values,
+  so data far from zero, such as years or timestamps, keeps its precision.
+/ Size: all operations take time roughly proportional to the number of rows. At 100,000 rows,
+  loading a CSV file takes about a second, most operations 0.2 to 2 seconds, and `describe`
+  of ten columns about 2.5 seconds (measured on a laptop; see `bench/` in the repository). Show summaries rather than whole tables: laying out thousands of table rows
+  is slow in any Typst document.
+
+= Loading and creating frames
+
+#fn("read-csv(source, schema: (:), na: (\"\", \"NA\"), delimiter: \",\", engine: \"plugin\")")[
+  Reads CSV data with a header row and detects each column's type, trying in order: `int`,
+  `float`, `bool` (`true`/`false` in lower, upper or title case), date (`2025-03-01`),
+  date-time (`2025-03-01 14:30:00` or with a `T`), and finally `str`. A column holding both
+  dates and date-times is read as date-times.
+  - `source`: `path("data.csv")` or `bytes`.
+  - `schema`: forces column types, e.g. `(zip: str, day: "date")`. Use it for codes with
+    leading zeros, or for IDs longer than 18 digits (otherwise read as floats).
+  - `na`: cell values that mean missing.
+  - `delimiter`: one ASCII character, e.g. `";"` or `"\t"`.
+  - `engine`: `"plugin"` (fast) or `"typst"` (pure Typst). Both give the same results and
+    errors; only messages about malformed CSV are worded differently.
+  Error messages count the header as row 1 and skip blank lines.
+]
+
+#example(```
+#bb.schema(sales)
+```)
+
+#fn("from-cols(cols)")[
+  Builds a frame from a dictionary of equal-length arrays.
+]
+#fn("from-rows(rows)")[
+  Builds a frame from an array of dictionaries. Columns appear in first-seen order; a key
+  missing from a row becomes `none`.
+]
+
+#example(```
+#let t = bb.from-rows((
+  (name: "Ada", born: 1815),
+  (name: "Grace", born: 1906, field: "Navy"),
+))
+#bb.table(t)
+```)
+
+= Inspecting frames
+
+#fn("names(t)  schema(t)  nrow(t)  is-frame(x)")[
+  Column names (in order), column types (a dictionary), the number of rows, and whether a
+  value is a frame.
+]
+#fn("col(t, name)")[One column's values as an array, with `none` for missing values.]
+#fn("rows(t)")[
+  The rows as an array of dictionaries, for packages that take rows (CeTZ-Plot, keisen) or
+  for your own loops.
+]
+
+#example(```
+#bb.nrow(sales) rows; first region: #bb.col(sales, "region").first()
+```)
+
+= Transforming frames
+
+#fn("pipe(t, ..steps)")[Applies steps in order and checks each returns a frame.]
+#fn("select(t, ..names)  drop(t, ..names)")[
+  Keeps only the named columns (in the given order), or removes them.
+]
+#fn("rename(t, ..pairs)")[Renames columns, written `new: "old"`; column order is kept.]
+#fn("filter(t, pred)")[
+  Keeps the rows for which `pred(row)` returns `true`; `row` is a dictionary of the row's
+  values. Remember that missing values are `none`: test for them before comparing.
+]
+#fn("mutate(t, ..cols)")[
+  Adds or replaces columns, written `name: row => value` or `name: array`. Every function
+  sees the original row, so a column made in the same call can't be used by another. Columns
+  you don't touch keep their types.
+]
+#fn("sort(t, ..keys, desc: false)")[
+  Sorts by one or more columns. Missing values go last (also when descending); equal rows
+  keep their order.
+]
+#fn("head(t, n)  tail(t, n)")[The first or last `n` rows (default 5).]
+
+#example(```
+#bb.table(bb.pipe(sales,
+  bb.filter(r => r.price != none and r.region == "North"),
+  bb.mutate(revenue: r => r.units * r.price),
+  bb.select("date", "product", "revenue"),
+  bb.sort("revenue", desc: true),
+  bb.head(3),
+))
+```)
+
+= Grouping and aggregating
+
+#fn("group-by(t, ..keys, ..aggs)")[
+  Computes one row per combination of the key columns, with one column per named
+  aggregation. Groups are sorted by their keys (missing keys last) when the keys can be
+  sorted; otherwise they keep first-seen order. With no keys, the whole frame is one group.
+]
+
+Aggregations skip missing values:
+
+#block(breakable: false, table(columns: 2, stroke: none, inset: 4pt,
+  [`count()`, `count(col)`], [rows in the group, or present values of `col`],
+  [`sum(col)`, `mean(col)`], [sum (0 when there are no values) and mean],
+  [`median(col)`, `quantile(col, q)`], [type-7 quantiles, as NumPy and R compute by default],
+  [`var(col)`, `sd(col)`], [sample variance and standard deviation (n − 1)],
+  [`min(col)`, `max(col)`], [smallest and largest value; works on text and dates too],
+  [`n-unique(col)`], [number of distinct values],
+  [`first(col)`, `last(col)`], [first and last present value],
+  [`agg(col, f)`], [`f` receives the group's values of `col`, including `none`],
+))
+
+#example(```
+#bb.table(bb.group-by(sales, "product",
+  orders: bb.count(),
+  units: bb.sum("units"),
+  avg-price: bb.mean("price"),
+  spread: bb.sd("units"),
+), format: (
+  avg-price: v => [#calc.round(v, digits: 2)],
+  spread: v => [#calc.round(v, digits: 1)],
+))
+```)
+
+= Reshaping and joining
+
+#fn("pivot(t, ..index, columns: none, value: none, fill: none)")[
+  Spreads long data into a wide table: one row per combination of the `index` columns, one
+  new column per distinct value of `columns` (named after the value), each cell the `value`
+  aggregation over the matching rows. Combinations without rows get `fill`, which must have
+  the same type as the values (integers and floats may mix). New columns are named after
+  the values: text as is, numbers through `str` (so `1.0` gives `1`), dates as
+  `2025-03-01`, content by its text.
+]
+
+#example(```
+#let quarter(d) = "Q" + str(calc.div-euclid(d.month() - 1, 3) + 1)
+#let by-month = bb.mutate(sales, quarter: r => quarter(r.date))
+#bb.table(bb.pivot(by-month, "region",
+  columns: "quarter", value: bb.sum("units"), fill: 0))
+```)
+
+#fn("join(left, right, on: none, how: \"inner\", suffix: \"_right\")")[
+  Joins two frames on one or more key columns (`on: "id"` or `on: ("a", "b")`).
+  - `how`: `"inner"` (matching rows), `"left"` (all left rows), `"full"` (all rows),
+    `"semi"` (left rows that have a match) or `"anti"` (left rows that don't).
+  - `suffix`: added to right-hand column names that clash with left-hand ones.
+  Missing keys never match. A plain date matches midnight of the same day. In a pipe,
+  write `join(right, on: "id")`.
+]
+
+#example(```
+#let managers = bb.from-cols((
+  region: ("North", "South", "East"),
+  manager: ("Ines", "Tomás", "Wen"),
+))
+#bb.table(bb.pipe(sales,
+  bb.group-by("region", units: bb.sum("units")),
+  bb.join(managers, on: "region", how: "left"),
+))
+```)
+
+= Statistics
+
+#fn("describe(t, ..names)")[
+  Summary statistics, one row per column (all columns by default): type, count of present and
+  missing values, number of distinct values and, for number columns, mean, standard
+  deviation, minimum, quartiles and maximum.
+]
+
+#example(```
+#let r2 = v => if v == none [–] else [#calc.round(v, digits: 2)]
+#bb.table(bb.describe(sales, "units", "price", "region"),
+  format: (mean: r2, sd: r2, q1: r2, median: r2, q3: r2))
+```)
+
+#fn("corr(t, ..names)")[
+  Pearson correlations between number columns (all of them by default), as a frame with a
+  `column` column and one column per variable. Each pair uses the rows where both values are
+  present; the result is `none` with fewer than two such rows or when a column doesn't vary.
+]
+
+#example(```
+#let revenue(r) = if r.price == none { none } else { r.units * r.price }
+#let r = bb.corr(bb.mutate(sales, revenue: revenue))
+#let round2 = v => [#calc.round(v, digits: 2)]
+#bb.table(r, format: (units: round2, price: round2, revenue: round2))
+```)
+
+#fn("ols(t, y, ..xs, intercept: true)")[
+  Fits `y` as a linear function of the predictors by least squares, using the rows where every
+  value is present. Returns a dictionary:
+  - `coef`: estimates by name, e.g. `fit.coef.units` and `fit.coef.intercept`;
+  - `summary`: a frame with columns `term`, `estimate`, `std-error` and `t-value`;
+  - `r2`, `adj-r2`: the coefficient of determination and its adjusted form (`none` when `y`
+    is constant and there is an intercept). Without an intercept they use the uncentred total sum of squares, as R
+    and statsmodels do;
+  - `sigma`: the residual standard error; `n`: the number of rows used.
+  It fails when the predictors are collinear, when one is constant (with an intercept), or
+  when there are no more rows than terms.
+]
+
+#example(```
+#let fit = bb.ols(sales, "units", "price")
+#let r3 = v => [#calc.round(v, digits: 3)]
+#bb.table(fit.summary, format: (estimate: r3, std-error: r3, t-value: r3))
+$R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
+```)
+
+= Tables and plots
+
+#fn("table(t, format: (:), max-rows: 50, ..args)")[
+  Renders a frame with Typst's `table()`; the header repeats on every page.
+  - `format`: per-column functions from value to content, e.g. `(price: v => [\$#v])`. They
+    also receive `none` for missing values.
+  - `max-rows`: rows shown before a "… more rows" line (`none` shows all).
+  - Named arguments such as `columns`, `align` and `stroke` go to `table()`; style it further
+    with `show` and `set` rules as usual.
+]
+
+#fn("cols(t, ..names)")[
+  The named columns as arrays, ready to spread into a plot: `lq.plot(..bb.cols(t, "x", "y"))`.
+  Missing values in number columns become `float.nan`, which Lilaq leaves out.
+]
+
+#example(```
+#let monthly = bb.pipe(sales,
+  bb.mutate(month: r => r.date.month()),
+  bb.group-by("month", units: bb.sum("units")),
+)
+#lq.diagram(width: 10cm, height: 4cm, xlabel: [Month], ylabel: [Units],
+  lq.plot(..bb.cols(monthly, "month", "units"), mark: "o"),
+)
+```)
+
+#fn("hist(t, name, bins: 10)")[
+  Counts a number column's values into bins, as a frame with columns `start`, `end` and
+  `count`. `bins` is a whole number of equal-width bins between the smallest and largest value, or
+  an ascending array of edges. Each bin includes its start; the last also includes its end.
+  Missing values and values outside the edges are not counted. A column with a single
+  distinct value gets its bins spread over that value ± 0.5, as NumPy does (wider for very
+  large values).
+]
+
+#example(```
+#let h = bb.hist(sales, "units", bins: (0, 40, 80, 120, 160, 200))
+#lq.diagram(width: 10cm, height: 4cm, xlabel: [Units per order], ylabel: [Orders],
+  lq.bar(..bb.cols(h, "start", "count"), align: left, width: 40),
+)
+```)
+
+#fn("box-stats(t, name, by: none, whisker: 1.5)")[
+  Box-plot statistics of a number column in the form `lq.boxplot` accepts: median, quartiles
+  (type 7), mean, whiskers reaching the furthest values within `whisker` × the
+  interquartile range of the box, and the values beyond them as outliers. Without `by`, it
+  returns one dictionary; with `by`, a dictionary of group label to statistics, sorted by
+  group when the groups can be sorted. Rows with a missing group or value are left out.
+]
+
+#example(```
+#let b = bb.box-stats(sales, "units", by: "region")
+#lq.diagram(width: 10cm, height: 4.5cm, ylabel: [Units],
+  xaxis: (ticks: b.keys().enumerate(start: 1), subticks: none),
+  lq.boxplot(..b.values()),
+)
+```)

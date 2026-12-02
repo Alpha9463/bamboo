@@ -9,11 +9,10 @@
 
 Typed data frames for Typst: load CSV data with real types, filter, sort, group and join it,
 then hand the result to `table()` or [Lilaq](https://typst.app/universe/package/lilaq) plots.
-Heavy steps run in a small Rust (WebAssembly) plugin; everything else is plain Typst.
+CSV parsing runs in a small Rust (WebAssembly) plugin, which also works in the typst.app
+web editor; everything else is plain Typst.
 
-**Status:** early development, not yet usable.
-
-## Planned usage
+## Usage
 
 ```typ
 #import "@preview/bamboo:0.1.0" as bb
@@ -21,17 +20,35 @@ Heavy steps run in a small Rust (WebAssembly) plugin; everything else is plain T
 #let sales = bb.read-csv(path("sales.csv"))
 
 #let summary = bb.pipe(sales,
-  bb.filter(r => r.year >= 2024),
-  bb.group-by("region", total: bb.sum("revenue")),
-  bb.sort("total", desc: true),
+  bb.filter(r => not r.returned),
+  bb.group-by("region", units: bb.sum("units"), orders: bb.count()),
+  bb.sort("units", desc: true),
 )
 
 #bb.table(summary)
 ```
 
+Use `path("...")` so the file is found in your project. Import the package as a module
+(`as bb`): several functions share names with Typst built-ins such as `filter` and `table`.
+
+What it covers:
+
+- **Loading:** `read-csv` detects int, float, bool, date, datetime and text columns, with
+  missing values as `none`. `from-cols` and `from-rows` build frames from Typst values.
+- **Transforming:** `select`, `drop`, `rename`, `filter`, `mutate`, `sort`, `head`, `tail`,
+  `group-by` with 13 aggregations, `pivot` and `join` (inner, left, full, semi, anti).
+  Every verb works directly or as a step in `pipe`.
+- **Statistics:** `describe`, `corr` and `ols` (least squares with standard errors and R²).
+- **Output:** `table` renders a frame; `cols`, `hist` and `box-stats` feed
+  [Lilaq](https://typst.app/universe/package/lilaq) plots.
+
+Every operation takes time roughly proportional to the number of rows. At 100,000 rows, loading
+takes about a second, most operations 0.2 to 2 seconds, and `describe` of ten columns
+about 2.5 seconds.
+
 ## Documentation
 
-See the [manual](docs/manual.pdf). It will document each function as it is released.
+The [manual](docs/manual.pdf) documents every function with examples (on GitHub, download it from the [latest release](https://github.com/Alpha9463/bamboo/releases/latest/download/manual.pdf)). See the [changelog](CHANGELOG.md) for what changed in each version.
 
 ## Development
 
