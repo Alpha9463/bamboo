@@ -23,6 +23,13 @@ use wasm_minimal_protocol::*;
 #[cfg(target_arch = "wasm32")]
 initiate_protocol!();
 
+/// The exported entry point: `parse_csv` with errors prefixed like every other bamboo error.
+#[cfg(target_arch = "wasm32")]
+#[wasm_func]
+pub fn read_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
+    parse_csv(data, opts).map_err(|e| format!("bamboo.read-csv: {e}"))
+}
+
 /// Column kinds, in inference order: the first kind every present value parses as wins.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
@@ -251,7 +258,6 @@ fn write_value(buf: &mut Vec<u8>, value: &Value) -> Result<(), String> {
 /// Options (CBOR dict, all optional): `delimiter`, `na` (tokens meaning missing),
 /// `types` (column name -> "int" | "float" | "bool" | "date" | "datetime" | "str").
 /// Returns CBOR `{names: [str], cols: [[value]], types: [str]}` with `null` for missing values.
-#[cfg_attr(target_arch = "wasm32", wasm_func)]
 pub fn parse_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
     let opts = read_opts(opts)?;
     let mut reader = csv::ReaderBuilder::new().delimiter(opts.delimiter).from_reader(data);
