@@ -142,3 +142,10 @@
 #assert.eq(bb.col(bb.hist(bb.from-cols((v: (1e10, 1e10))), "v", bins: 1), "start"), (1e10 - 0.5,))
 // Labels from empty content and smart quotes.
 #assert.eq(bb.box-stats(bb.from-cols((v: (1, 2), g: ([], [it's]))), "v", by: "g").keys(), ("", "it's"))
+// corr as a pipe step; huge values give a bamboo error.
+#assert.eq(bb.pipe(t, bb.corr("x", "y")), bb.corr(t, "x", "y"))
+#assert(catch(() => bb.corr(bb.from-cols((a: (1e200, 2e200, 3e200), b: (1, 2, 4))))).contains("bamboo.corr: values are too large"))
+#assert(catch(() => bb.ols(bb.from-cols((y: (1, 2, 4), a: (1e200, 2e200, 3.5e200))), "y", "a")).contains("bamboo.ols: values are too large"))
+#assert(catch(() => bb.ols(bb.from-cols((y: (1e160, 2e160, 4e160), a: (1, 2, 3.5))), "y", "a")).contains("bamboo.ols: values are too large"))
+// Large but finite: the product of the sums of squares would overflow.
+#assert(calc.abs(bb.col(bb.corr(bb.from-cols((a: (1e100, 2e100, 3e100), b: (2e100, 4e100, 6.5e100)))), "a").at(1) - 0.9979487157886734) < 1e-12)

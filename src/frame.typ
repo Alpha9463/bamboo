@@ -5,14 +5,17 @@
 /// Whether `x` is a frame.
 #let is-frame(x) = type(x) == dictionary and x.at("__bamboo", default: none) == tag
 
+// A value's type for messages: `int`, `str`, `none`, as the code would spell it.
+#let type-name(x) = if x == none { "none" } else if is-frame(x) { "frame" } else { repr(type(x)) }
+
 #let fail(fn, msg) = panic("bamboo." + fn + ": " + msg)
 
 #let expect-frame(fn, x) = if not is-frame(x) {
-  fail(fn, "expected frame, found " + str(type(x)))
+  fail(fn, "expected frame, found " + type-name(x))
 }
 
 #let expect-columns(fn, t, names) = for n in names {
-  if type(n) != str { fail(fn, "column names must be strings, found " + str(type(n))) }
+  if type(n) != str { fail(fn, "column names must be strings, found " + type-name(n)) }
   if n not in t.cols {
     fail(fn, "no column named " + repr(n) + " (columns: " + t.cols.keys().map(repr).join(", ", default: "none") + ")")
   }
@@ -22,6 +25,16 @@
 #let is-date(v) = v.hour() == none
 
 #let midnight(v) = datetime(year: v.year(), month: v.month(), day: v.day(), hour: 0, minute: 0, second: 0)
+
+// Whether a datetime value is a time of day only (no date part).
+#let is-time(v) = v.year() == none
+
+// Typst can't compare times of day with dates, so a column must not mix them.
+#let check-times(fn, name, values) = {
+  if values.any(v => type(v) == datetime and is-time(v)) and values.any(v => type(v) == datetime and not is-time(v)) {
+    fail(fn, "column " + repr(name) + " mixes times of day with dates")
+  }
+}
 
 // A datetime column must not mix plain dates and datetimes (Typst can't compare
 // them), so when it does, the dates become midnight datetimes.
@@ -43,6 +56,7 @@
     let ty = type(v)
     if ty not in types { types.push(ty) }
   }
+  if datetime in types { check-times(fn, name, values) }
   if types.len() == 0 { str }
   else if types.len() == 1 { types.first() }
   else if types.len() == 2 and int in types and float in types { float }
@@ -57,10 +71,10 @@
 // content as its plain text where it has one, anything else via repr.
 #let label-of(k) = {
   let plain(c) = if c.has("text") { c.text } else if c.has("body") { plain(c.body) }
-    else if c.has("children") { c.children.map(plain).join(default: "") } else if c.func() == [ ].func() { " " }
+    else if c.has("children") { c.children.map(plain).join(default: "") } else if c.func() in ([ ].func(), linebreak) { " " }
     else if c.func() == smartquote { if c.at("double", default: true) { "\"" } else { "'" } } else { repr(c) }
   if type(k) == str { k } else if type(k) in (int, float) { str(k) } else if type(k) == datetime { k.display() }
-  else if type(k) == content { plain(k) } else { repr(k) }
+  else if type(k) == content { plain(k).replace(regex(" {2,}"), " ") } else { repr(k) }
 }
 
 // Whether every value of a column is missing (such a column is typed str but stands for any type).
@@ -87,10 +101,10 @@
 /// Builds a frame from a dictionary of equal-length arrays: `(x: (1, 2), y: (3.5, none))`.
 #let from-cols(cols) = {
   if type(cols) != dictionary or is-frame(cols) {
-    fail("from-cols", "expected a dictionary of columns, found " + if is-frame(cols) { "frame" } else { str(type(cols)) })
+    fail("from-cols", "expected a dictionary of columns, found " + if is-frame(cols) { "frame" } else { type-name(cols) })
   }
   for (name, values) in cols {
-    if type(values) != array { fail("from-cols", "column " + repr(name) + " must be an array, found " + str(type(values))) }
+    if type(values) != array { fail("from-cols", "column " + repr(name) + " must be an array, found " + type-name(values)) }
   }
   let lens = cols.values().map(c => c.len()).dedup()
   if lens.len() > 1 {
@@ -102,10 +116,10 @@
 /// Builds a frame from an array of dictionaries. Columns appear in first-seen
 /// order; a key missing from a row becomes `none`.
 #let from-rows(rows) = {
-  if type(rows) != array { fail("from-rows", "expected an array of dictionaries, found " + str(type(rows))) }
+  if type(rows) != array { fail("from-rows", "expected an array of dictionaries, found " + type-name(rows)) }
   let names = ()
   for (i, r) in rows.enumerate() {
-    if type(r) != dictionary { fail("from-rows", "row " + str(i + 1) + " is " + str(type(r)) + ", not a dictionary") }
+    if type(r) != dictionary { fail("from-rows", "row " + str(i + 1) + " is " + type-name(r) + ", not a dictionary") }
     for k in r.keys() { if k not in names { names.push(k) } }
   }
   build("from-rows", names.map(n => (n, rows.map(r => r.at(n, default: none)))).to-dict(), rows.len())

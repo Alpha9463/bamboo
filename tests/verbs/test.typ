@@ -74,4 +74,9 @@
 // Argument mistakes.
 #assert(catch(() => bb.rename(typed, x: "k", y: "k")).contains("bamboo.rename: column \"k\" is renamed twice"))
 #assert(catch(() => bb.head(typed, 2, 3)).contains("bamboo.head: expected at most one row count"))
-#assert(catch(() => bb.select((1, 2), "a")).contains("bamboo.select: expected frame, found array"))
+#assert(catch(() => bb.select((1, 2), "a")).contains("bamboo.select: expected a frame (or, for a pipe step, a column name or function), found array"))
+#assert(catch(() => bb.head(2.5)).contains("bamboo.head: expected a frame (or, for a pipe step, a row count), found float"))
+// Step forms of rename, drop and tail match their direct forms.
+#assert.eq(bb.pipe(typed, bb.rename(key: "k")), bb.rename(typed, key: "k"))
+#assert.eq(bb.pipe(typed, bb.drop("k")), bb.drop(typed, "k"))
+#assert.eq(bb.pipe(typed, bb.tail(1)), bb.tail(typed, 1))

@@ -1,4 +1,4 @@
-#import "frame.typ": fail, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, all-missing, unify-dates, label-of
+#import "frame.typ": fail, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, all-missing, unify-dates, label-of, type-name, check-times
 #import "agg.typ": is-agg
 
 // Makes a verb usable both ways: `verb(t, ..args)` applies it now;
@@ -7,7 +7,13 @@
   let pos = args.pos()
   if pos.len() > 0 and is-frame(pos.first()) { impl(..args) }
   // a step's first argument is a column name, function or count; anything else is a misplaced frame
-  else if pos.len() > 0 and type(pos.first()) not in (str, function, int) { expect-frame(name, pos.first()) }
+  else if pos.len() > 0 and type(pos.first()) not in (str, function) and not (type(pos.first()) == int and name in ("head", "tail")) {
+    if type(pos.first()) != dictionary {
+      let step = if name in ("head", "tail") { "a row count" } else { "a column name or function" }
+      fail(name, "expected a frame (or, for a pipe step, " + step + "), found " + type-name(pos.first()))
+    }
+    expect-frame(name, pos.first())
+  }
   else { t => { expect-frame(name, t); impl(t, ..args) } }
 }
 
@@ -20,9 +26,9 @@
   expect-frame("pipe", t)
   no-named("pipe", steps)
   for (i, f) in steps.pos().enumerate() {
-    if type(f) != function { fail("pipe", "step " + str(i + 1) + " is " + str(type(f)) + ", not a function") }
+    if type(f) != function { fail("pipe", "step " + str(i + 1) + " is " + type-name(f) + ", not a function") }
     t = f(t)
-    if not is-frame(t) { fail("pipe", "step " + str(i + 1) + " returned " + str(type(t)) + ", not a frame") }
+    if not is-frame(t) { fail("pipe", "step " + str(i + 1) + " returned " + type-name(t) + ", not a frame") }
   }
   t
 }
@@ -71,7 +77,7 @@
   let keep = ()
   for (i, r) in rows(t).enumerate() {
     let ok = pred(r)
-    if type(ok) != bool { fail("filter", "the function must return true or false, but returned " + str(type(ok))) }
+    if type(ok) != bool { fail("filter", "the function must return true or false, but returned " + type-name(ok)) }
     if ok { keep.push(i) }
   }
   take(t, keep)
@@ -95,7 +101,8 @@
 
 #let sortable = (int, float, str, bool, datetime)
 
-/// Sorts rows by one or more columns. Missing values go last; equal rows keep their order.
+/// Sorts rows by one or more columns, ascending or with `desc: true` descending. Missing
+/// values go last either way; equal rows keep their order.
 #let sort = verb("sort", (t, ..keys, desc: false) => {
   no-named("sort", keys)
   let keys = keys.pos()
@@ -154,7 +161,7 @@
   if keys.dedup().len() != keys.len() { fail("group-by", "a key column is listed twice") }
   if aggs.len() == 0 { fail("group-by", "name at least one aggregation, e.g. total: bamboo.sum(\"x\")") }
   for (name, a) in aggs {
-    if not is-agg(a) { fail("group-by", repr(name) + " must be an aggregation such as bamboo.sum(\"x\"), found " + str(type(a))) }
+    if not is-agg(a) { fail("group-by", repr(name) + " must be an aggregation such as bamboo.sum(\"x\"), found " + type-name(a)) }
     if name in keys { fail("group-by", repr(name) + " is already a key column") }
     if a.col != none {
       expect-columns("group-by", t, (a.col,))
@@ -261,12 +268,104 @@
   let n = rows-of.len()
   let vty = g.schema.at(vname)
   if fill != none and not all-missing(gv) and type(fill) != vty and not (type(fill) in (int, float) and vty in (int, float)) {
-    fail("pivot", "fill has type " + repr(type(fill)) + ", but the values have type " + repr(vty))
+    fail("pivot", "fill has type " + type-name(fill) + ", but the values have type " + repr(vty))
   }
   let out = index.zip(index-out).to-dict() + labels.zip(cells).to-dict()
   let result = build("pivot", out, n)
   for k in index { result.schema.insert(k, t.schema.at(k)) }
   for l in labels { if all-missing(result.cols.at(l)) { result.schema.insert(l, g.schema.at(vname)) } }
+  result
+})
+
+/// Removes the rows with a missing value in any of the named columns (all columns by default).
+#let drop-missing = verb("drop-missing", (t, ..names) => {
+  no-named("drop-missing", names)
+  let names = if names.pos().len() == 0 { t.cols.keys() } else { names.pos() }
+  expect-columns("drop-missing", t, names)
+  if names.len() == 0 { return t }
+  let keep = ()
+  for (i, vals) in array.zip(..names.map(n => t.cols.at(n))).enumerate() {
+    if none not in vals { keep.push(i) }
+  }
+  take(t, keep)
+})
+
+/// Replaces missing values, written `column: value`, e.g. `fill-missing(t, price: 0, note: "")`.
+/// The value must have the column's type (numbers may mix; a column whose values are all
+/// missing takes the value's type, and one with no rows keeps its type).
+#let fill-missing = verb("fill-missing", (t, ..fills) => {
+  if fills.pos().len() > 0 { fail("fill-missing", "write fills as column: value") }
+  let fills = fills.named()
+  expect-columns("fill-missing", t, fills.keys())
+  let added = (:)
+  for (name, value) in fills {
+    if value == none { fail("fill-missing", "the fill value for " + repr(name) + " is none") }
+    let (ty, vt) = (t.schema.at(name), type(value))
+    if vt != ty and not (vt in (int, float) and ty in (int, float)) and not all-missing(t.cols.at(name)) {
+      fail("fill-missing", "column " + repr(name) + " has type " + repr(ty) + ", but the fill value has type " + type-name(value))
+    }
+    // a column with nothing to fill keeps its values and type (also with zero rows)
+    if none not in t.cols.at(name) { continue }
+    added.insert(name, t.cols.at(name).map(v => if v == none { value } else { v }))
+  }
+  let new = build("fill-missing", added, t.n)
+  make(t.schema + new.schema, t.cols + new.cols, t.n)
+})
+
+/// Keeps the first row of each distinct combination of the named columns (all columns by
+/// default), in their original order. All columns are kept.
+#let distinct = verb("distinct", (t, ..names) => {
+  no-named("distinct", names)
+  let names = if names.pos().len() == 0 { t.cols.keys() } else { names.pos() }
+  expect-columns("distinct", t, names)
+  if names.len() == 0 { return take(t, range(calc.min(1, t.n))) }
+  let seen = (:)
+  let keep = ()
+  for (i, id) in array.zip(..names.map(n => t.cols.at(n))).map(key-of).enumerate() {
+    if id not in seen { seen.insert(id, none); keep.push(i) }
+  }
+  take(t, keep)
+})
+
+/// Turns columns into rows (the inverse of `pivot`): each named column becomes one row per
+/// input row, with its name in `names-to` and its value in `values-to`; the other columns are
+/// repeated. Rows come in input order, each followed by its columns in the order named (as
+/// tidyr's `pivot_longer`; pandas' `melt` lists column by column instead).
+/// e.g. `unpivot(t, "2024", "2025", names-to: "year", values-to: "sales")`.
+#let unpivot = verb("unpivot", (t, ..cols, names-to: "name", values-to: "value") => {
+  no-named("unpivot", cols)
+  let cols = cols.pos()
+  if cols.len() == 0 { fail("unpivot", "name the columns to turn into rows") }
+  expect-columns("unpivot", t, cols)
+  if cols.dedup().len() != cols.len() { fail("unpivot", "a column is listed twice") }
+  for (arg, v) in (names-to: names-to, values-to: values-to) {
+    if type(v) != str { fail("unpivot", arg + " must be a column name") }
+  }
+  let ids = t.cols.keys().filter(k => k not in cols)
+  for n in (names-to, values-to) {
+    if n in ids { fail("unpivot", repr(n) + " is already a column; choose another name") }
+  }
+  if names-to == values-to { fail("unpivot", "names-to and values-to must differ") }
+  // with no rows every column is empty, so the schema is all there is to go on
+  let types = cols.filter(c => t.n == 0 or not all-missing(t.cols.at(c))).map(c => t.schema.at(c)).dedup()
+  if types.len() > 1 and not types.all(ty => ty in (int, float)) {
+    fail("unpivot", "the columns have different types (" + types.map(repr).join(", ") + ")")
+  }
+  let out = ids.map(k => (k, ())).to-dict() + ((names-to): (), (values-to): ())
+  let (id-cols, val-cols) = (ids.map(k => t.cols.at(k)), cols.map(c => t.cols.at(c)))
+  for i in range(t.n) {
+    for (j, c) in cols.enumerate() {
+      for (k, col) in ids.zip(id-cols) { out.at(k).push(col.at(i)) }
+      out.at(names-to).push(c)
+      out.at(values-to).push(val-cols.at(j).at(i))
+    }
+  }
+  let result = build("unpivot", out, t.n * cols.len())
+  for k in ids { result.schema.insert(k, t.schema.at(k)) }
+  result.schema.insert(names-to, str)
+  if all-missing(result.cols.at(values-to)) and types.len() > 0 {
+    result.schema.insert(values-to, if types.len() == 1 { types.first() } else { float })
+  }
   result
 })
 
@@ -331,7 +430,9 @@
     schema.insert(k, if from-right { right.schema.at(k) } else { left.schema.at(k) })
     // Unmatched right rows (full join) take their key values from the right.
     // a date-only key joined to a datetime key would mix the two, so dates become midnight
-    cols.insert(k, if k in on { unify-dates(pairs.map(((i, j)) => if i == none { right.cols.at(k).at(j) } else { c.at(i) })) } else { pick(c, li) })
+    let vals = if k in on { pairs.map(((i, j)) => if i == none { right.cols.at(k).at(j) } else { c.at(i) }) } else { pick(c, li) }
+    if k in on and schema.at(k) == datetime { check-times("join", k, vals); vals = unify-dates(vals) }
+    cols.insert(k, vals)
   }
   for (k, c) in right.cols {
     if k in on { continue }
@@ -362,4 +463,43 @@
   } else {
     fail("join", "expected two frames, e.g. join(left, right, on: \"id\")")
   }
+}
+
+#let concat-impl(frames) = {
+  let first = frames.first()
+  let names = first.cols.keys()
+  for (i, f) in frames.enumerate() {
+    let fn = f.cols.keys()
+    if fn.len() != names.len() or fn.any(n => n not in names) {
+      fail("concat", "frame " + str(i + 1) + " has columns " + fn.map(repr).join(", ", default: "none") + ", but frame 1 has " + names.map(repr).join(", ", default: "none"))
+    }
+  }
+  let schema = (:)
+  let cols = (:)
+  for n in names {
+    // the type from the frames where the column has values; ints and floats make floats
+    let types = frames.filter(f => not all-missing(f.cols.at(n))).map(f => f.schema.at(n)).dedup()
+    let ty = if types.len() == 0 { first.schema.at(n) }
+      else if types.len() == 1 { types.first() }
+      else if types.all(t => t in (int, float)) { float }
+      else { fail("concat", "column " + repr(n) + " has different types (" + types.map(repr).join(", ") + ")") }
+    let vals = frames.map(f => f.cols.at(n)).join()
+    if ty == float { vals = vals.map(v => if type(v) == int { float(v) } else { v }) }
+    if ty == datetime { check-times("concat", n, vals); vals = unify-dates(vals) }
+    schema.insert(n, ty)
+    cols.insert(n, vals)
+  }
+  make(schema, cols, frames.map(f => f.n).sum())
+}
+
+/// Stacks frames with the same columns (in any order; the first frame's order is kept):
+/// `concat(jan, feb, mar)`, or `concat(..parts)` for an array of frames (one frame is
+/// returned as is). Integers and floats in one column become floats. It is not a pipe step.
+#let concat(..frames) = {
+  no-named("concat", frames)
+  let frames = frames.pos()
+  if frames.len() == 0 { fail("concat", "expected frames to stack, e.g. concat(a, b)") }
+  if frames.len() == 1 and type(frames.first()) == array { fail("concat", "spread an array of frames: concat(..frames)") }
+  for f in frames { expect-frame("concat", f) }
+  if frames.len() == 1 { frames.first() } else { concat-impl(frames) }
 }

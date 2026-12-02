@@ -84,3 +84,11 @@
 #let fl = bb.filter(fl, r => r.x == none)
 #assert.eq(bb.schema(bb.group-by(fl, "g", s: bb.sum("x"))).s, float)
 #assert.eq(bb.col(bb.group-by(fl, "g", s: bb.sum("x")), "s"), (0.0,))
+
+// Integer overflow gives a bamboo error; mean, var and median work in floats.
+#let big = bb.from-cols((a: (9223372036854775807, 1)))
+#assert(catch(() => bb.group-by(big, s: bb.sum("a"))).contains("bamboo.sum: the sum of \"a\" may be too large for an integer"))
+#assert.eq(bb.col(bb.group-by(bb.from-cols((a: (9223372036854775807, -9223372036854775807))), m: bb.median("a"), v: bb.mean("a")), "m"), (0.0,))
+#assert.eq(bb.col(bb.group-by(bb.from-cols((v: (-0.0, 0.0, 1.0))), u: bb.n-unique("v")), "u"), (2,))
+// A partial sum past 64 bits is caught too.
+#assert(catch(() => bb.group-by(bb.from-cols((x: (9000000000000000000, 9000000000000000000, -9000000000000000000))), s: bb.sum("x"))).contains("may be too large for an integer"))

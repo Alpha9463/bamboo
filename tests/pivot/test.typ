@@ -44,3 +44,8 @@
 #assert.eq(bb.col(pt, "a"), ("x", "x", "y", none))
 #assert.eq(bb.col(pt, "b"), (1, 2, 1, 1))
 #assert.eq((bb.col(pt, "p"), bb.col(pt, "q")), ((1, none, 3, 4), (none, 2, none, none)))
+// An int fill on float values gives a float column.
+#assert.eq(bb.schema(bb.pivot(bb.from-cols((k: ("a", "b"), g: (1, 2), v: (1.5, 2.5))), "g", columns: "k", value: bb.sum("v"), fill: 0)).a, float)
+// A linebreak in a content label is one space.
+#import "/src/frame.typ": label-of
+#assert.eq(label-of([a \ b]), "a b")

@@ -1,4 +1,4 @@
-#import "frame.typ": fail, key-of
+#import "frame.typ": fail, key-of, type-name
 
 // An aggregation for `group-by`: the column it reads (`none`: the whole group)
 // and how it reduces a group's values. `needs` limits the column types it accepts.
@@ -6,7 +6,7 @@
 // `group-by` uses it when every result is missing, e.g. when there are no groups.
 #let make-agg(fn, col, reduce, needs: none, gives: none) = {
   // only `count` may go without a column (it then counts rows)
-  if type(col) != str and not (fn == "count" and col == none) { fail(fn, "the column name must be a string, found " + str(type(col))) }
+  if type(col) != str and not (fn == "count" and col == none) { fail(fn, "the column name must be a string, found " + type-name(col)) }
   (__agg: true, fn: fn, col: col, reduce: reduce, needs: needs, gives: gives)
 }
 
@@ -23,13 +23,14 @@
   let h = (p.len() - 1) * q
   let lo = calc.floor(h)
   let hi = calc.min(lo + 1, p.len() - 1)
-  p.at(lo) + (h - lo) * (p.at(hi) - p.at(lo))
+  let (a, b) = (float(p.at(lo)), float(p.at(hi))) // floats: an int difference could overflow
+  a + (h - lo) * (b - a)
 }
 
 #let quantile-of(vs, q) = quantile-sorted(present(vs).sorted(), q)
 
 #let variance-of(vs) = {
-  let p = present(vs)
+  let p = present(vs).map(float) // floats: int squares and sums could overflow
   if p.len() < 2 { return none }
   let m = p.sum() / p.len()
   p.map(v => (v - m) * (v - m)).sum() / (p.len() - 1)
@@ -43,12 +44,20 @@
 }
 
 /// Sum of present values (0 for none).
-#let sum(col) = make-agg("sum", col, vs => present(vs).sum(default: 0), needs: numeric, gives: "same")
+#let sum(col) = make-agg("sum", col, vs => {
+  let p = present(vs)
+  // an int sum past 64 bits, even part-way, stops Typst with a raw error; the sum of the
+  // ints' sizes bounds every partial sum (it errs on the safe side)
+  if p.filter(v => type(v) == int).map(v => calc.abs(float(v))).sum(default: 0.0) >= 9.2e18 {
+    fail("sum", "the sum of " + repr(col) + " may be too large for an integer; convert the column to float first")
+  }
+  p.sum(default: 0)
+}, needs: numeric, gives: "same")
 
 /// Mean of present values (`none` for none).
 #let mean(col) = make-agg("mean", col, vs => {
   let p = present(vs)
-  if p.len() == 0 { none } else { p.sum() / p.len() }
+  if p.len() == 0 { none } else { p.map(float).sum() / p.len() }
 }, needs: numeric, gives: float)
 
 /// Quantile `q` (0 to 1) of present values, type 7 (NumPy's and R's default).

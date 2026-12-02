@@ -37,3 +37,15 @@
 // Bools render as plain text, not as code.
 #let bt = bb.table(bb.from-cols((b: (true, false))))
 #assert(repr(bt).contains("[true]") and not repr(bt).contains("raw("), message: repr(bt))
+
+// digits: fixed decimals for float columns; format wins; ints untouched.
+#import "/src/output.typ": fixed
+#assert.eq((fixed(2.5, 2), fixed(-1.005, 2), fixed(7.0, 0), fixed(float.inf, 2), fixed(1e-7, 2)), ("2.50", "−1.00", "7", "∞", "0.00"))
+#let dt = bb.table(bb.from-cols((a: (1.5, none), b: (1, 2), c: (0.125, 2.0))), digits: 2, format: (c: v => [c]))
+#assert(repr(dt).contains("[1.50]") and repr(dt).contains("[–]") and repr(dt).contains("[1]") and not repr(dt).contains("[0.13]"), message: repr(dt))
+#assert(catch(() => bb.table(t, digits: -1)).contains("digits must be"))
+// cols: an all-missing column gives NaN too.
+#assert(bb.cols(bb.from-cols((e: (none, none))), "e").first().all(v => v != v))
+#assert.eq((fixed(-0.0, 2), fixed(-1e-10, 2), fixed(1.0 / 3, 16), fixed(-2.0, 15), fixed(1e15 + 0.25, 2), fixed(2.5, 0), fixed(0.004, 2)), ("0.00", "0.00", "0.3333333333333333", "−2.000000000000000", "1000000000000000.30", "3", "0.00"))
+#assert.eq(fixed(-0.005, 2), "−0.01")
+#assert.eq((fixed(-6e-16, 15), fixed(-0.25, 16)), ("0.000000000000000", "−0.2500000000000000"))

@@ -36,10 +36,11 @@ What it covers:
 - **Loading:** `read-csv` detects int, float, bool, date, datetime and text columns, with
   missing values as `none`. `from-cols` and `from-rows` build frames from Typst values.
 - **Transforming:** `select`, `drop`, `rename`, `filter`, `mutate`, `sort`, `head`, `tail`,
-  `group-by` with 13 aggregations, `pivot` and `join` (inner, left, full, semi, anti).
-  Every verb works directly or as a step in `pipe`.
+  `group-by` with 13 aggregations, `pivot`, `unpivot` and `join` (inner, left, full, semi,
+  anti). Every verb works directly or as a step in `pipe`; `concat(a, b, …)` stacks frames.
+- **Cleaning:** `drop-missing`, `fill-missing` and `distinct`.
 - **Statistics:** `describe`, `corr` and `ols` (least squares with standard errors and R²).
-- **Output:** `table` renders a frame; `cols`, `hist` and `box-stats` feed
+- **Output:** `table` renders a frame (`digits: 2` for fixed decimals); `cols`, `hist` and `box-stats` feed
   [Lilaq](https://typst.app/universe/package/lilaq) plots.
 
 Every operation takes time roughly proportional to the number of rows. At 100,000 rows, loading

@@ -21,7 +21,12 @@
   f
 })
 
-#let mean-of(p) = if p.len() == 0 { none } else { p.sum() / p.len() }
+#let mean-of(p) = {
+  if p.len() == 0 { return none }
+  let m = p.sum() / p.len()
+  // the sum can overflow for values near the float limit; dividing first avoids that
+  if calc.abs(m) == float.inf { p.map(v => v / p.len()).sum() } else { m }
+}
 
 /// Summary statistics, one row per column: type, count of present and missing
 /// values, number of distinct values and, for number columns, mean, sd (n − 1),
@@ -75,8 +80,9 @@
     let (du, dv) = (u - ma, v - mb)
     saa += du * du; sbb += dv * dv; sab += du * dv
   }
+  if saa == float.inf or sbb == float.inf { fail("corr", "values are too large to correlate (their squares overflow)") }
   if saa <= 0 or sbb <= 0 { return none }
-  calc.max(-1.0, calc.min(1.0, sab / calc.sqrt(saa * sbb)))
+  calc.max(-1.0, calc.min(1.0, sab / (if saa * sbb < float.inf { calc.sqrt(saa * sbb) } else { calc.sqrt(saa) * calc.sqrt(sbb) })))
 }
 
 /// Pearson correlations between number columns (all of them by default), as a
@@ -134,7 +140,7 @@
 /// - coef: the estimates by name, e.g. `fit.coef.x1` (and `fit.coef.intercept`);
 /// - summary: a frame with columns term, estimate, std-error, t-value;
 /// - r2, adj-r2: the (adjusted) coefficient of determination (`none` for a constant y
-///   when there is an intercept);
+///   when there is an intercept, or a y of all zeros without one);
 ///   without an intercept they use the uncentred total sum of squares, as R and statsmodels do;
 /// - sigma: the residual standard error; n: the rows used.
 #let ols(t, y, ..xs, intercept: true) = {
@@ -188,6 +194,7 @@
     }
   }
   for a in range(p) { for b in range(a) { xtx.at(a).at(b) = xtx.at(b).at(a) } }
+  if range(p).any(j => xtx.at(j).at(j) == float.inf) { fail("ols", "values are too large to fit (their squares overflow)") }
   let sol = solve(xtx, xty)
   if sol == none { fail("ols", "the predictors are collinear (or one is constant), so the fit is not unique") }
   let beta = sol.x
@@ -199,6 +206,7 @@
     rss += e * e
     tss += (yv - ybar) * (yv - ybar)
   }
+  if (rss, tss).any(v => v != v or v == float.inf) { fail("ols", "values are too large to fit (their squares overflow)") }
   let sigma2 = rss / (n - k)
   let se = range(p).map(j => calc.sqrt(calc.max(0.0, sigma2 * sol.inverse.at(j).at(j))))
   let terms = xs

@@ -83,13 +83,14 @@ resolved inside the package. The examples in this manual use a small file of mon
   and read it only through bamboo's functions, so its layout can change between versions.
 / Types: Every column has one type, shown by `bb.schema`: `int`, `float`, `bool`, `str`,
   `datetime` (dates and date-times), or whatever values you put in yourself. Integers and
-  floats in one column become floats; other mixtures are errors.
+  floats in one column become floats; other mixtures are errors, and so are times of day
+  mixed with dates.
 / Missing values: are `none`. Statistics skip them, sorts put them last, joins never match
   them. A column with no values at all is typed `str` but works wherever another type is needed.
 / Verbs: take a frame first and return a new frame (frames are never changed in place).
   Called without the frame, a verb returns a _step_ for `bb.pipe`:
-  `bb.sort(t, "x")` and `bb.pipe(t, bb.sort("x"))` give the same result. `join` takes the
-  right-hand frame as its first argument when used as a step.
+  `bb.sort(t, "x")` and `bb.pipe(t, bb.sort("x"))` give the same result. As a step, `join`
+  takes the right-hand frame as its first argument.
 / Errors: name the function that failed, e.g. `bamboo.select: no column named "regoin"
   (columns: "date", "region", …)`.
 / Statistics: `describe`, `corr`, `ols`, `hist` and `box-stats` need finite numbers: they
@@ -97,7 +98,8 @@ resolved inside the package. The examples in this manual use a small file of mon
   so data far from zero, such as years or timestamps, keeps its precision.
 / Size: all operations take time roughly proportional to the number of rows. At 100,000 rows,
   loading a CSV file takes about a second, most operations 0.2 to 2 seconds, and `describe`
-  of ten columns about 2.5 seconds (measured on a laptop; see `bench/` in the repository). Show summaries rather than whole tables: laying out thousands of table rows
+  of ten columns about 2.5 seconds (measured on a laptop; see `bench/` in the repository).
+  Show summaries rather than whole tables: laying out thousands of table rows
   is slow in any Typst document.
 
 = Loading and creating frames
@@ -185,6 +187,30 @@ resolved inside the package. The examples in this manual use a small file of mon
 ))
 ```)
 
+= Cleaning
+
+#fn("drop-missing(t, ..names)")[
+  Removes the rows with a missing value in any of the named columns (all columns by default).
+]
+#fn("fill-missing(t, ..fills)")[
+  Replaces missing values, written `column: value`. The value must have the column's type
+  (integers and floats may mix); a column whose values are all missing takes the value's type (one with no rows keeps its
+  type).
+]
+#fn("distinct(t, ..names)")[
+  Keeps the first row of each distinct combination of the named columns (all columns by
+  default), in their original order. All columns are kept.
+]
+
+#example(```
+#bb.table(bb.pipe(sales,
+  bb.fill-missing(price: 0),
+  bb.distinct("region", "product"),
+  bb.select("region", "product", "price"),
+  bb.head(4),
+), digits: 2)
+```)
+
 = Grouping and aggregating
 
 #fn("group-by(t, ..keys, ..aggs)")[
@@ -212,10 +238,7 @@ Aggregations skip missing values:
   units: bb.sum("units"),
   avg-price: bb.mean("price"),
   spread: bb.sd("units"),
-), format: (
-  avg-price: v => [#calc.round(v, digits: 2)],
-  spread: v => [#calc.round(v, digits: 1)],
-))
+), digits: 2)
 ```)
 
 = Reshaping and joining
@@ -231,10 +254,30 @@ Aggregations skip missing values:
 
 #example(```
 #let quarter(d) = "Q" + str(calc.div-euclid(d.month() - 1, 3) + 1)
-#let by-month = bb.mutate(sales, quarter: r => quarter(r.date))
-#bb.table(bb.pivot(by-month, "region",
+#let by-quarter = bb.mutate(sales, quarter: r => quarter(r.date))
+#bb.table(bb.pivot(by-quarter, "region",
   columns: "quarter", value: bb.sum("units"), fill: 0))
 ```)
+
+#fn("unpivot(t, ..cols, names-to: \"name\", values-to: \"value\")")[
+  Turns columns into rows, the inverse of `pivot`: each named column gives one row per input
+  row, with the column's name in `names-to` and its value in `values-to`. The other columns
+  are repeated, and rows stay in input order, each followed by its named columns in turn.
+  The named columns must share a type (integers and floats may mix).
+]
+
+#example(```
+#let wide = bb.from-cols((
+  region: ("North", "South"), q1: (360, 150), q2: (277, 203),
+))
+#bb.table(bb.unpivot(wide, "q1", "q2", names-to: "quarter", values-to: "units"))
+```)
+
+#fn("concat(..frames)")[
+  Stacks frames that have the same columns (in any order; the first frame's order is kept),
+  e.g. one frame per month; `concat(..parts)` stacks an array of frames, and one frame comes
+  back as is. Integers and floats in one column become floats. It is not a pipe step.
+]
 
 #fn("join(left, right, on: none, how: \"inner\", suffix: \"_right\")")[
   Joins two frames on one or more key columns (`on: "id"` or `on: ("a", "b")`).
@@ -265,9 +308,7 @@ Aggregations skip missing values:
 ]
 
 #example(```
-#let r2 = v => if v == none [–] else [#calc.round(v, digits: 2)]
-#bb.table(bb.describe(sales, "units", "price", "region"),
-  format: (mean: r2, sd: r2, q1: r2, median: r2, q3: r2))
+#bb.table(bb.describe(sales, "units", "price", "region"), digits: 2)
 ```)
 
 #fn("corr(t, ..names)")[
@@ -279,8 +320,7 @@ Aggregations skip missing values:
 #example(```
 #let revenue(r) = if r.price == none { none } else { r.units * r.price }
 #let r = bb.corr(bb.mutate(sales, revenue: revenue))
-#let round2 = v => [#calc.round(v, digits: 2)]
-#bb.table(r, format: (units: round2, price: round2, revenue: round2))
+#bb.table(r, digits: 2)
 ```)
 
 #fn("ols(t, y, ..xs, intercept: true)")[
@@ -289,7 +329,8 @@ Aggregations skip missing values:
   - `coef`: estimates by name, e.g. `fit.coef.units` and `fit.coef.intercept`;
   - `summary`: a frame with columns `term`, `estimate`, `std-error` and `t-value`;
   - `r2`, `adj-r2`: the coefficient of determination and its adjusted form (`none` when `y`
-    is constant and there is an intercept). Without an intercept they use the uncentred total sum of squares, as R
+    is constant and there is an intercept, or all zero without one). Without an intercept
+    they use the uncentred total sum of squares, as R
     and statsmodels do;
   - `sigma`: the residual standard error; `n`: the number of rows used.
   It fails when the predictors are collinear, when one is constant (with an intercept), or
@@ -298,17 +339,19 @@ Aggregations skip missing values:
 
 #example(```
 #let fit = bb.ols(sales, "units", "price")
-#let r3 = v => [#calc.round(v, digits: 3)]
-#bb.table(fit.summary, format: (estimate: r3, std-error: r3, t-value: r3))
+#bb.table(fit.summary, digits: 3)
 $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 ```)
 
 = Tables and plots
 
-#fn("table(t, format: (:), max-rows: 50, ..args)")[
+#fn("table(t, format: (:), digits: none, max-rows: 50, ..args)")[
   Renders a frame with Typst's `table()`; the header repeats on every page.
   - `format`: per-column functions from value to content, e.g. `(price: v => [\$#v])`. They
     also receive `none` for missing values.
+  - `digits`: decimals shown for float columns, e.g. `digits: 2` shows `2.50`; digits beyond
+    about 15 significant figures are cut rather than rounded. A `format` function for a
+    column takes precedence.
   - `max-rows`: rows shown before a "… more rows" line (`none` shows all).
   - Named arguments such as `columns`, `align` and `stroke` go to `table()`; style it further
     with `show` and `set` rules as usual.
@@ -316,7 +359,8 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 
 #fn("cols(t, ..names)")[
   The named columns as arrays, ready to spread into a plot: `lq.plot(..bb.cols(t, "x", "y"))`.
-  Missing values in number columns become `float.nan`, which Lilaq leaves out.
+  Missing values in number columns (and all-missing columns) become `float.nan`, which Lilaq
+  leaves out.
 ]
 
 #example(```

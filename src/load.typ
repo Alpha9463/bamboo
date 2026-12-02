@@ -1,4 +1,4 @@
-#import "frame.typ": fail, make
+#import "frame.typ": fail, make, type-name
 
 #let csv-plugin = plugin("bamboo.wasm")
 
@@ -110,18 +110,19 @@
 ///   errors; only messages about malformed CSV, such as rows with too few fields, are worded differently).
 ///
 /// Row numbers in error messages count the header as row 1 and skip blank lines.
-/// Numbers too large or small for a float become infinity or 0.0, as with `float()`.
+/// Integers have at most 18 digits; longer ones are read as floats (force `str` for IDs).
+/// Numbers too large or small for a float become infinity or ±0.0, as with `float()`.
 #let read-csv(source, schema: (:), na: ("", "NA"), delimiter: ",", engine: "plugin") = {
   let data = if type(source) == bytes { source }
     else if type(source) == path { read(source, encoding: none) }
     else if type(source) == str {
       fail("read-csv", "pass path(" + repr(source) + ") instead of a plain string, so the file is found in your project")
-    } else { fail("read-csv", "expected a path or bytes, found " + str(type(source))) }
+    } else { fail("read-csv", "expected a path or bytes, found " + type-name(source)) }
   if type(na) != array or na.any(v => type(v) != str) { fail("read-csv", "na must be an array of strings") }
   if type(delimiter) != str or delimiter.len() != 1 or delimiter in ("\"", "\n", "\r") {
     fail("read-csv", "delimiter must be a single ASCII character other than a quote or line break")
   }
-  if type(schema) != dictionary { fail("read-csv", "schema must be a dictionary, found " + str(type(schema))) }
+  if type(schema) != dictionary { fail("read-csv", "schema must be a dictionary, found " + type-name(schema)) }
   let forced = schema.pairs().map(((name, v)) => (name, kind-of(name, v))).to-dict()
 
   let parsed = if engine == "plugin" { parse-plugin(data, delimiter, na, forced) }

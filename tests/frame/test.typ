@@ -35,3 +35,6 @@
 #let empty = bb.from-cols((:))
 #assert.eq((bb.nrow(empty), bb.names(empty), bb.rows(empty)), (0, (), ()))
 #assert.eq(bb.nrow(bb.from-rows(((:), (:)))), 2)
+// Times of day can't share a column with dates.
+#assert(catch(() => bb.from-cols((t: (datetime(hour: 9, minute: 0, second: 0), datetime(year: 2024, month: 1, day: 1))))).contains("mixes times of day with dates"))
+#assert.eq(catch(() => bb.from-cols((x: none))), "panicked with: bamboo.from-cols: column \"x\" must be an array, found none")
