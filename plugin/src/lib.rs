@@ -1,0 +1,556 @@
+//! Typst plugin: parses CSV into typed columns.
+//!
+//! The parsing rules must stay identical to the pure-Typst engine in
+//! `src/load.typ`, which uses these regexes (`[0-9]`, not `\d`, because `\d`
+//! also matches non-ASCII digits):
+//!
+//! | kind     | rule                                                           |
+//! |----------|----------------------------------------------------------------|
+//! | int      | `^[+-]?[0-9]{1,18}$`                                           |
+//! | float    | `^[+-]?([0-9]+\.?[0-9]*\|\.[0-9]+)([eE][+-]?[0-9]+)?$`         |
+//! | bool     | `true`, `TRUE`, `True`, `false`, `FALSE`, `False`              |
+//! | date     | `YYYY-MM-DD`, a real calendar date                             |
+//! | datetime | `YYYY-MM-DD[T ]HH:MM:SS` (valid ranges), or a date (midnight)  |
+//! | str      | anything                                                       |
+//!
+//! Row numbers in error messages count the header as row 1 and skip blank
+//! lines, because Typst's `csv()` gives the Typst engine no line positions.
+
+use ciborium::Value;
+#[cfg(target_arch = "wasm32")]
+use wasm_minimal_protocol::*;
+
+#[cfg(target_arch = "wasm32")]
+initiate_protocol!();
+
+/// Column kinds, in inference order: the first kind every present value parses as wins.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Int,
+    Float,
+    Bool,
+    Date,
+    Datetime,
+    Str,
+}
+
+const INFERENCE_ORDER: [Kind; 6] = [
+    Kind::Int,
+    Kind::Float,
+    Kind::Bool,
+    Kind::Date,
+    Kind::Datetime,
+    Kind::Str,
+];
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Int => "int",
+            Kind::Float => "float",
+            Kind::Bool => "bool",
+            Kind::Date => "date",
+            Kind::Datetime => "datetime",
+            Kind::Str => "str",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Kind> {
+        INFERENCE_ORDER.into_iter().find(|k| k.name() == name)
+    }
+}
+
+/// Pre-filter for the float rule. Combined with `str::parse::<f64>`, whose grammar
+/// accepts exactly the float regex over this character set, it implements that rule
+/// (checked on every short string by `number_rules_match_the_typst_regexes`).
+fn looks_numeric(s: &str) -> bool {
+    s.bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'+' | b'.' | b'e' | b'E'))
+        && s.bytes().any(|b| b.is_ascii_digit())
+}
+
+/// The int rule. Longer integers are read as floats (Typst's `int()` errors past i64).
+fn looks_int(s: &str) -> bool {
+    let body = s.strip_prefix(['+', '-']).unwrap_or(s);
+    !body.is_empty() && body.len() <= 18 && body.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn digits(s: &[u8]) -> Option<i64> {
+    if s.is_empty() || !s.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    Some(s.iter().fold(0, |n, d| n * 10 + i64::from(d - b'0')))
+}
+
+fn is_leap(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+/// Days since 1970-01-01 for a `YYYY-MM-DD` string, if it is a real calendar date.
+fn parse_date(s: &[u8]) -> Option<i64> {
+    if s.len() != 10 || s[4] != b'-' || s[7] != b'-' {
+        return None;
+    }
+    let (y, m, d) = (digits(&s[0..4])?, digits(&s[5..7])?, digits(&s[8..10])?);
+    let month_len = [
+        31,
+        if is_leap(y) { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if !(1..=12).contains(&m) || d < 1 || d > month_len[(m - 1) as usize] {
+        return None;
+    }
+    // Howard Hinnant's days_from_civil.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+/// Seconds since 1970-01-01T00:00:00 for `YYYY-MM-DD[T ]HH:MM:SS`.
+fn parse_datetime(s: &[u8]) -> Option<i64> {
+    if s.len() != 19 || !matches!(s[10], b'T' | b' ') || s[13] != b':' || s[16] != b':' {
+        return None;
+    }
+    let days = parse_date(&s[..10])?;
+    let (h, mi, sec) = (digits(&s[11..13])?, digits(&s[14..16])?, digits(&s[17..19])?);
+    if h > 23 || mi > 59 || sec > 59 {
+        return None;
+    }
+    Some(days * 86_400 + h * 3600 + mi * 60 + sec)
+}
+
+/// Dates and datetimes travel as day/second offsets from the epoch; Typst rebuilds them.
+/// Floats out of range become ±infinity or 0.0, as Typst's `float()` does.
+fn parse_as(s: &str, kind: Kind) -> Option<Value> {
+    Some(match kind {
+        Kind::Int if looks_int(s) => Value::Integer(s.parse::<i64>().ok()?.into()),
+        Kind::Float if looks_numeric(s) => Value::Float(s.parse::<f64>().ok()?),
+        Kind::Bool => Value::Bool(match s {
+            "true" | "TRUE" | "True" => true,
+            "false" | "FALSE" | "False" => false,
+            _ => return None,
+        }),
+        Kind::Date => Value::Integer(parse_date(s.as_bytes())?.into()),
+        // A datetime column may mix in plain dates (read as midnight).
+        Kind::Datetime => {
+            let b = s.as_bytes();
+            Value::Integer(parse_datetime(b).or_else(|| Some(parse_date(b)? * 86_400))?.into())
+        }
+        Kind::Str => Value::Text(s.to_owned()),
+        _ => return None,
+    })
+}
+
+fn infer(values: &[Option<&str>]) -> Kind {
+    if values.iter().all(Option::is_none) {
+        return Kind::Str;
+    }
+    // `Str` always matches, so it is the fallback rather than a candidate to test.
+    INFERENCE_ORDER[..INFERENCE_ORDER.len() - 1]
+        .iter()
+        .copied()
+        .find(|&k| values.iter().flatten().all(|s| parse_as(s, k).is_some()))
+        .unwrap_or(Kind::Str)
+}
+
+struct Opts {
+    delimiter: u8,
+    na: Vec<String>,
+    types: Vec<(String, Kind)>,
+}
+
+fn read_opts(bytes: &[u8]) -> Result<Opts, String> {
+    let mut opts = Opts {
+        delimiter: b',',
+        na: vec![String::new(), "NA".into()],
+        types: Vec::new(),
+    };
+    if bytes.is_empty() {
+        return Ok(opts);
+    }
+    let mut rest = bytes;
+    let value: Value = ciborium::from_reader(&mut rest).map_err(|e| format!("invalid options: {e}"))?;
+    if !rest.is_empty() {
+        return Err("invalid options: unexpected bytes after the options value".into());
+    }
+    let Value::Map(entries) = value else {
+        return Err("options must be a dictionary".into());
+    };
+    for (k, v) in entries {
+        match (k.as_text(), v) {
+            (Some("delimiter"), Value::Text(d)) if d.len() == 1 && !matches!(d.as_bytes()[0], b'"' | b'\n' | b'\r') => {
+                opts.delimiter = d.as_bytes()[0];
+            }
+            (Some("delimiter"), _) => {
+                return Err("delimiter must be a single ASCII character other than a quote or line break".into());
+            }
+            (Some("na"), Value::Array(tokens)) => {
+                opts.na = tokens
+                    .into_iter()
+                    .map(|t| t.into_text().map_err(|_| "na tokens must be strings".to_string()))
+                    .collect::<Result<_, _>>()?;
+            }
+            (Some("na"), _) => return Err("na must be an array of strings".into()),
+            (Some("types"), Value::Map(pairs)) => {
+                for (name, kind) in pairs {
+                    let (Some(name), Some(kind_name)) = (name.as_text(), kind.as_text()) else {
+                        return Err("types must map column names to type names".into());
+                    };
+                    let kind = Kind::from_name(kind_name)
+                        .ok_or_else(|| format!("unknown type `{kind_name}` for column `{name}`"))?;
+                    opts.types.push((name.to_owned(), kind));
+                }
+            }
+            (Some("types"), _) => return Err("types must be a dictionary".into()),
+            (Some(other), _) => return Err(format!("unknown option `{other}`")),
+            (None, _) => return Err("option keys must be strings".into()),
+        }
+    }
+    Ok(opts)
+}
+
+/// Appends a CBOR header (major type and length) to `buf`.
+fn write_header(buf: &mut Vec<u8>, major: u8, len: usize) {
+    let m = major << 5;
+    match len {
+        0..=23 => buf.push(m | len as u8),
+        24..=0xff => buf.extend([m | 24, len as u8]),
+        0x100..=0xffff => {
+            buf.push(m | 25);
+            buf.extend((len as u16).to_be_bytes());
+        }
+        0x1_0000..=0xffff_ffff => {
+            buf.push(m | 26);
+            buf.extend((len as u32).to_be_bytes());
+        }
+        _ => {
+            buf.push(m | 27);
+            buf.extend((len as u64).to_be_bytes());
+        }
+    }
+}
+
+fn write_value(buf: &mut Vec<u8>, value: &Value) -> Result<(), String> {
+    ciborium::into_writer(value, buf).map_err(|e| e.to_string())
+}
+
+/// Parse CSV (with a header row) into typed columns.
+///
+/// Options (CBOR dict, all optional): `delimiter`, `na` (tokens meaning missing),
+/// `types` (column name -> "int" | "float" | "bool" | "date" | "datetime" | "str").
+/// Returns CBOR `{names: [str], cols: [[value]], types: [str]}` with `null` for missing values.
+#[cfg_attr(target_arch = "wasm32", wasm_func)]
+pub fn parse_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
+    let opts = read_opts(opts)?;
+    let mut reader = csv::ReaderBuilder::new().delimiter(opts.delimiter).from_reader(data);
+    let names: Vec<String> = reader
+        .headers()
+        .map_err(|e| e.to_string())?
+        .iter()
+        .map(str::to_owned)
+        .collect();
+
+    // One allocation per row (not per field); columns borrow from these records.
+    // csv errors already name the real line, so they are passed through as-is.
+    // Forced types for unknown columns are ignored here: `read-csv` reports them
+    // after both engines finish, so the two engines fail in the same order.
+    let records = reader
+        .records()
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+
+    // Values are encoded as they are parsed, so no column is held in memory.
+    // Key order doesn't matter: Typst reads the dict by name.
+    let mut buf = Vec::new();
+    write_header(&mut buf, 5, 3);
+    write_value(&mut buf, &Value::Text("names".into()))?;
+    write_value(
+        &mut buf,
+        &Value::Array(names.iter().cloned().map(Value::Text).collect()),
+    )?;
+    write_value(&mut buf, &Value::Text("cols".into()))?;
+    write_header(&mut buf, 4, names.len());
+    let mut types = Vec::with_capacity(names.len());
+    for (j, name) in names.iter().enumerate() {
+        let view: Vec<Option<&str>> = records
+            .iter()
+            .map(|r| r.get(j).filter(|f| !opts.na.iter().any(|t| t == f)))
+            .collect();
+        let forced = opts.types.iter().find(|(n, _)| n == name).map(|(_, k)| *k);
+        let kind = forced.unwrap_or_else(|| infer(&view));
+        write_header(&mut buf, 4, view.len());
+        for (i, v) in view.iter().enumerate() {
+            let value = match v {
+                None => Value::Null,
+                Some(s) => parse_as(s, kind)
+                    .ok_or_else(|| format!("column `{name}`, row {}: cannot read `{s}` as {}", i + 2, kind.name()))?,
+            };
+            write_value(&mut buf, &value)?;
+        }
+        types.push(Value::Text(kind.name().into()));
+    }
+    write_value(&mut buf, &Value::Text("types".into()))?;
+    write_value(&mut buf, &Value::Array(types))?;
+    Ok(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Parsed = Vec<(String, String, Vec<Value>)>;
+
+    fn encode(v: &Value) -> Vec<u8> {
+        let mut o = Vec::new();
+        ciborium::into_writer(v, &mut o).unwrap();
+        o
+    }
+
+    fn parse(csv: &str, opts: Value) -> Result<Parsed, String> {
+        let out = parse_csv(csv.as_bytes(), &encode(&opts))?;
+        let v: Value = ciborium::from_reader(out.as_slice()).unwrap();
+        let get = |key: &str| {
+            v.as_map()
+                .unwrap()
+                .iter()
+                .find(|(k, _)| k.as_text() == Some(key))
+                .unwrap()
+                .1
+                .clone()
+        };
+        let text = |v: &Value| v.as_text().unwrap().to_owned();
+        let names = get("names").as_array().unwrap().iter().map(text).collect::<Vec<_>>();
+        let types = get("types").as_array().unwrap().iter().map(text).collect::<Vec<_>>();
+        let cols = get("cols")
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_array().unwrap().clone())
+            .collect::<Vec<_>>();
+        assert_eq!((names.len(), types.len()), (cols.len(), cols.len()));
+        Ok(names
+            .into_iter()
+            .zip(types)
+            .zip(cols)
+            .map(|((n, t), c)| (n, t, c))
+            .collect())
+    }
+
+    fn no_opts() -> Value {
+        Value::Map(vec![])
+    }
+
+    fn opt(key: &str, value: Value) -> Value {
+        Value::Map(vec![(key.into(), value)])
+    }
+
+    fn kinds(cols: &Parsed) -> Vec<&str> {
+        cols.iter().map(|c| c.1.as_str()).collect()
+    }
+
+    #[test]
+    fn infers_types_and_missing_values() {
+        let csv = "id,price,ok,name,word,empty,big\n1,2.5,true,a,inf,,1234567890123456789\n2,NA,false,,-inf,NA,1\n";
+        let cols = parse(csv, no_opts()).unwrap();
+        assert_eq!(kinds(&cols), ["int", "float", "bool", "str", "str", "str", "float"]);
+        assert_eq!(cols[1].2[1], Value::Null);
+    }
+
+    #[test]
+    fn non_ascii_digits_are_text() {
+        let cols = parse("n\n١٢\n", no_opts()).unwrap();
+        assert_eq!(cols[0].1, "str");
+    }
+
+    #[test]
+    fn out_of_range_floats_saturate() {
+        let cols = parse("x\n1e400\n1e-400\n", no_opts()).unwrap();
+        assert_eq!(cols[0].2, [Value::Float(f64::INFINITY), Value::Float(0.0)]);
+    }
+
+    /// Compares the plugin's int/float acceptance with the documented regexes
+    /// on every string of up to 5 characters over the relevant alphabet.
+    #[test]
+    fn number_rules_match_the_typst_regexes() {
+        let int_re = regex::Regex::new(r"^[+-]?[0-9]{1,18}$").unwrap();
+        let float_re = regex::Regex::new(r"^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$").unwrap();
+        let alphabet = ['0', '7', '.', 'e', 'E', '+', '-', 'a'];
+        let mut words = vec![String::new()];
+        for _ in 0..5 {
+            words = words
+                .iter()
+                .flat_map(|w| alphabet.iter().map(move |c| format!("{w}{c}")))
+                .collect();
+            for w in &words {
+                assert_eq!(parse_as(w, Kind::Int).is_some(), int_re.is_match(w), "int: {w:?}");
+                assert_eq!(parse_as(w, Kind::Float).is_some(), float_re.is_match(w), "float: {w:?}");
+            }
+        }
+        for w in [
+            "123456789012345678",
+            "1234567890123456789",
+            "1.",
+            ".5",
+            "1.e5",
+            "+.5",
+            "e5",
+            ".",
+            "1e",
+        ] {
+            assert_eq!(parse_as(w, Kind::Int).is_some(), int_re.is_match(w), "int: {w:?}");
+            assert_eq!(parse_as(w, Kind::Float).is_some(), float_re.is_match(w), "float: {w:?}");
+        }
+    }
+
+    #[test]
+    fn dates_and_datetimes_become_epoch_offsets() {
+        let cols = parse(
+            "d,t\n1970-01-02,1970-01-01T00:01:05\n2024-02-29,2026-12-02 21:44:00\n",
+            no_opts(),
+        )
+        .unwrap();
+        assert_eq!(kinds(&cols), ["date", "datetime"]);
+        assert_eq!(cols[0].2[0], Value::Integer(1.into()));
+        assert_eq!(cols[0].2[1], Value::Integer(19_782.into()));
+        assert_eq!(cols[1].2[0], Value::Integer(65.into()));
+    }
+
+    #[test]
+    fn mixed_dates_and_datetimes_become_datetimes() {
+        let cols = parse("t\n1970-01-02\n1970-01-01 00:00:07\n", no_opts()).unwrap();
+        assert_eq!(cols[0].1, "datetime");
+        assert_eq!(cols[0].2, [Value::Integer(86_400.into()), Value::Integer(7.into())]);
+    }
+
+    #[test]
+    fn invalid_dates_and_times_stay_strings() {
+        assert_eq!(parse("d\n2023-02-29\n2024-13-01\n", no_opts()).unwrap()[0].1, "str");
+        assert_eq!(parse("t\n2024-01-01 24:00:00\n", no_opts()).unwrap()[0].1, "str");
+        assert_eq!(parse("d\n0000-02-29\n9999-12-31\n", no_opts()).unwrap()[0].1, "date");
+    }
+
+    #[test]
+    fn forced_types_keep_text_and_report_bad_values() {
+        let types = |k: &str, v: &str| opt("types", Value::Map(vec![(k.into(), v.into())]));
+        let cols = parse("zip\n007\n010\n", types("zip", "str")).unwrap();
+        assert_eq!(cols[0].2[0], Value::Text("007".into()));
+        let err = parse("n\n1\nx\n", types("n", "int")).unwrap_err();
+        assert_eq!(err, "column `n`, row 3: cannot read `x` as int");
+        // unknown columns are reported by `read-csv`, after both engines run
+        assert_eq!(parse("n\n1\n", types("missing", "int")).unwrap()[0].1, "int");
+        let err = parse("d\n2024-01-01 10:00:00\n", types("d", "date")).unwrap_err();
+        assert_eq!(err, "column `d`, row 2: cannot read `2024-01-01 10:00:00` as date");
+        assert!(
+            parse("n\n1\n", types("n", "decimal"))
+                .unwrap_err()
+                .contains("unknown type `decimal`")
+        );
+    }
+
+    #[test]
+    fn row_numbers_skip_blank_lines_and_count_records() {
+        let types = opt("types", Value::Map(vec![("n".into(), "int".into())]));
+        let err = parse("n\n1\n\nx\n", types.clone()).unwrap_err();
+        assert_eq!(err, "column `n`, row 3: cannot read `x` as int");
+        let err = parse("s,n\n\"a\nb\",1\nc,x\n", types).unwrap_err();
+        assert_eq!(err, "column `n`, row 3: cannot read `x` as int");
+    }
+
+    #[test]
+    fn ragged_rows_report_the_real_line() {
+        let err = parse_csv(b"a,b\n1,\"a\nb\"\n3\n", &[]).unwrap_err();
+        assert!(err.contains("line: 4"), "{err}");
+        assert!(!err.contains("row"), "{err}");
+    }
+
+    #[test]
+    fn header_edge_cases() {
+        let bom = parse("\u{feff}a,b\n1,2\n", no_opts()).unwrap();
+        assert_eq!((bom[0].0.as_str(), bom[0].1.as_str()), ("a", "int"));
+        assert!(parse("", no_opts()).unwrap().is_empty());
+        let header_only = parse("a,b\n", no_opts()).unwrap();
+        assert_eq!(header_only.len(), 2);
+        assert!(header_only[0].2.is_empty());
+    }
+
+    #[test]
+    fn custom_na_tokens_and_delimiter() {
+        let opts = Value::Map(vec![
+            ("delimiter".into(), ";".into()),
+            ("na".into(), Value::Array(vec!["-".into()])),
+        ]);
+        let cols = parse("a;b\n1;-\n-;\n", opts).unwrap();
+        assert_eq!(cols[0].2, [Value::Integer(1.into()), Value::Null]);
+        assert_eq!(cols[1].2, [Value::Null, Value::Text(String::new())]);
+    }
+
+    #[test]
+    fn bad_options_are_errors() {
+        for d in ["ab", "\"", "\n", "\r", ""] {
+            assert!(
+                parse("a\n", opt("delimiter", d.into()))
+                    .unwrap_err()
+                    .contains("delimiter"),
+                "{d:?}"
+            );
+        }
+        assert!(parse("a\n", opt("na", "x".into())).unwrap_err().contains("na must be"));
+        assert!(
+            parse("a\n", opt("na", Value::Array(vec![1.into()])))
+                .unwrap_err()
+                .contains("na tokens")
+        );
+        assert!(
+            parse("a\n", opt("types", "x".into()))
+                .unwrap_err()
+                .contains("types must be")
+        );
+        assert!(
+            parse("a\n", opt("speed", "fast".into()))
+                .unwrap_err()
+                .contains("unknown option `speed`")
+        );
+        assert!(
+            parse_csv(b"a\n", &[0xa0, 0x00])
+                .unwrap_err()
+                .contains("unexpected bytes")
+        );
+        assert!(parse_csv(b"a\n", &[0xff]).unwrap_err().contains("invalid options"));
+    }
+
+    #[test]
+    fn cbor_header_bytes() {
+        let header = |major, len| {
+            let mut buf = Vec::new();
+            write_header(&mut buf, major, len);
+            buf
+        };
+        assert_eq!(header(5, 3), [0xa3]);
+        assert_eq!(header(4, 24), [0x98, 24]);
+        assert_eq!(header(4, 70_000), [0x9a, 0x00, 0x01, 0x11, 0x70]);
+        assert_eq!(header(4, 0xffff_ffff), [0x9a, 0xff, 0xff, 0xff, 0xff]);
+    }
+
+    #[test]
+    fn cbor_headers_round_trip() {
+        for len in [0, 23, 24, 255, 256, 65_535, 65_536] {
+            let mut buf = Vec::new();
+            write_header(&mut buf, 4, len);
+            buf.extend(std::iter::repeat_n(0xf6, len)); // `len` nulls
+            let v: Value = ciborium::from_reader(buf.as_slice()).unwrap();
+            assert_eq!(v.as_array().unwrap().len(), len);
+        }
+    }
+}

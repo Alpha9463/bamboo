@@ -1,0 +1,6 @@
+# Pinned so the plugin builds the same everywhere (local, CI, release).
+[toolchain]
+channel = "1.100.1"
+targets = ["wasm32-unknown-unknown"]
+components = ["clippy", "rustfmt"]
+profile = "minimal"
