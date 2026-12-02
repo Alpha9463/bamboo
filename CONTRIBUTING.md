@@ -82,9 +82,10 @@ Checked automatically, by `.githooks/commit-msg` locally and by CI on every pull
 Exceptions:
 
 - Merge commits made by git or GitHub (`Merge branch '…`, `Merge pull request #…`, `Merge remote-tracking branch '…`) are allowed as-is.
-- Write reverts as `revert: <original header>`, not git's default `Revert "…"`.
+- Write reverts as `revert: <original header>`, not git's default `Revert "…"`. `git revert` skips the commit-msg hook, so run `git revert --no-commit <commit>` and then `git commit`, or reword with `git commit --amend`.
 - `fixup!`, `squash!` and `amend!` commits are fine locally, but must be squashed before merging (CI rejects them).
-- Pull request titles follow the same rules, since they become the header when squash-merging.
+
+Pull request titles follow the same rules, since they become the header when squash-merging; the merge-commit exception doesn't apply to them.
 
 Checked in review:
 

@@ -45,6 +45,8 @@ jobs:
           workspaces: plugin
 
       - name: Lint the plugin
+        # the lint doesn't depend on the Typst version, so one leg is enough
+        if: ${{ matrix.typst-version.doc }}
         run: just lint
 
       - name: Setup typst

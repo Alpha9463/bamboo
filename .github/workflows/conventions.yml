@@ -10,7 +10,9 @@ permissions:
 
 jobs:
   conventions:
-    name: Branch name and commit messages follow CONTRIBUTING.md
+    name: Branch name, pull request title and commit messages follow CONTRIBUTING.md
+    # `edited` also fires on closed pull requests, whose merge ref may be gone
+    if: github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -38,7 +40,9 @@ jobs:
           else
             checker=.githooks/commit-msg
           fi
-          # the title becomes the header when squash-merging
+          # the title becomes the header when squash-merging, so the hook's exception
+          # for merge commits doesn't apply to it
+          case "$TITLE" in "Merge "*) echo "the pull request title should look like 'type: summary', not a merge message"; exit 1 ;; esac
           printf '%s\n' "$TITLE" > "$RUNNER_TEMP/msg"
           STRICT=1 sh "$checker" "$RUNNER_TEMP/msg" || { echo "in the pull request title"; exit 1; }
           git rev-list "$BASE..$HEAD_SHA" > "$RUNNER_TEMP/shas"

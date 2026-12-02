@@ -85,7 +85,8 @@ jobs:
           mkdir dist
           cd out
           zip -r "../dist/${PKG_NAME}-${PKG_VERSION}.zip" "${PKG_NAME}"
-          # TODO create tar.gz with same contents as packages.typst.org
+          # the manual is gitignored, so the README's GitHub link points at this release asset
+          cp ../docs/manual.pdf ../dist/manual.pdf
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
