@@ -82,3 +82,16 @@
 #assert.eq(bb.pipe(typed, bb.tail(1)), bb.tail(typed, 1))
 // Descending ties keep their order in a column without missing values.
 #assert.eq(bb.col(bb.sort(bb.from-cols((k: (1, 2, 1), i: (0, 1, 2))), "k", desc: true), "i"), (1, 0, 2))
+// Mixed directions: one per key; missing values last, ties stable, 0.0 equals -0.0.
+#let mx = bb.from-cols((
+  g: ("b", "a", "b", "a", "a", none),
+  v: (1.0, 2.0, 3.0, none, -0.0, 5.0),
+  i: (0, 1, 2, 3, 4, 5),
+))
+#assert.eq(bb.col(bb.sort(mx, "g", "v", desc: (false, true)), "i"), (1, 4, 3, 2, 0, 5))
+#assert.eq(bb.col(bb.sort(mx, "g", "v", desc: (true, false)), "i"), (0, 2, 4, 1, 3, 5))
+#assert.eq(bb.col(bb.sort(bb.from-cols((a: (1, 1, 1), v: (0.0, -0.0, 0.0), i: (0, 1, 2))), "a", "v", desc: (false, true)), "i"), (0, 1, 2))
+#assert.eq(bb.sort(mx, "g", "v", desc: (true, true)), bb.sort(mx, "g", "v", desc: true))
+#assert.eq(bb.col(bb.pipe(mx, bb.sort("g", "i", desc: (false, true))), "i"), (4, 3, 1, 2, 0, 5))
+#assert(catch(() => bb.sort(mx, "g", "v", desc: (true,))).contains("bamboo.sort: desc must be true, false or one of them per key"))
+#assert(catch(() => bb.sort(mx, "g", desc: "yes")).contains("desc must be"))

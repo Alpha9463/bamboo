@@ -1,4 +1,4 @@
-#import "frame.typ": fail, expect-frame, expect-columns, make, build, key-of, all-missing, label-of, numeric, sortable, no-named, expect-unique
+#import "frame.typ": fail, expect-frame, expect-columns, make, build, key-of, key-ids, all-missing, label-of, numeric, sortable, no-named, expect-unique
 #import "agg.typ": present, quantile-sorted, variance-of
 #import "verbs.typ": verb
 
@@ -292,8 +292,13 @@
 // never end inside the box (Tukey's definition, as matplotlib and Lilaq draw it).
 #let box-of(s, whisker) = {
   let (q1, q3) = (quantile-sorted(s, 0.25), quantile-sorted(s, 0.75))
-  let (lo, hi) = (q1 - whisker * (q3 - q1), q3 + whisker * (q3 - q1))
-  let inside = s.filter(v => v >= lo and v <= hi)
+  // whisker 0 reaches 0 and whisker ∞ reaches everything, even when the box's width is
+  // ∞ or 0 (0 × ∞ is NaN)
+  let reach = if whisker == 0 { 0.0 } else if whisker == float.inf { float.inf } else { whisker * (q3 - q1) }
+  let (lo, hi) = (q1 - reach, q3 + reach)
+  // one loop, not filters: a closure call per value costs memory (see CONTRIBUTING)
+  let (inside, outliers) = ((), ())
+  for v in s { if v < lo or v > hi { outliers.push(v) } else { inside.push(v) } }
   (
     median: quantile-sorted(s, 0.5),
     q1: q1,
@@ -301,7 +306,7 @@
     whisker-low: calc.min(q1, inside.at(0, default: q1)),
     whisker-high: calc.max(q3, inside.at(-1, default: q3)),
     mean: mean-of(s),
-    outliers: s.filter(v => v < lo or v > hi),
+    outliers: outliers,
   )
 }
 
@@ -328,9 +333,8 @@
   // group the values by key in one pass, then label groups in sorted key order
   let groups = (:)
   let keys = (:)
-  for (k, v) in t.cols.at(by).zip(col) {
+  for (k, v, id) in array.zip(t.cols.at(by), col, key-ids(t, (by,))) {
     if k == none or v == none { continue }
-    let id = key-of((k,))
     if id in groups { groups.at(id).push(v) } else { groups.insert(id, (v,)); keys.insert(id, k) }
   }
   if groups.len() == 0 { no-values() }

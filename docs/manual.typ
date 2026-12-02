@@ -182,8 +182,9 @@ resolved inside the package. The examples in this manual use a small file of mon
   you don't touch keep their types.
 ]
 #fn("sort(t, ..keys, desc: false)")[
-  Sorts by one or more columns. Missing values go last (also when descending); equal rows
-  keep their order.
+  Sorts by one or more columns, descending with `desc: true`; give one direction per key to
+  mix them, e.g. `bb.sort(t, "region", "units", desc: (false, true))`. Missing values go last
+  (also when descending); equal rows keep their order.
 ]
 #fn("head(t, n)  tail(t, n)")[The first or last `n` rows (default 5).]
 
@@ -234,8 +235,8 @@ $infinity$ and $-infinity$) is missing:
 
 #block(breakable: false, table(columns: 2, stroke: none, inset: 4pt,
   [`count()`, `count(col)`], [rows in the group, or present values of `col`],
-  [`sum(col)`, `mean(col)`], [sum (0 when there are no values) and mean],
-  [`median(col)`, `quantile(col, q)`], [type-7 quantiles, as NumPy and R compute by default],
+  [`sum(col)`, `mean(col)`], [sum (0 when there are no values; an error if an integer sum passes 64 bits) and mean],
+  [`median(col)`, `quantile(col, q)`], [type-7 quantiles, as NumPy and R compute by default (next to an infinity, that infinity, as R)],
   [`var(col)`, `sd(col)`], [sample variance and standard deviation (n − 1)],
   [`min(col)`, `max(col)`], [smallest and largest value; works on text and dates too],
   [`n-unique(col)`], [number of distinct values],

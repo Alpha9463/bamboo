@@ -90,10 +90,10 @@
 #assert(catch(() => bb.group-by(big, s: bb.sum("a"))).contains("bamboo.sum: the sum of \"a\" is too large for an integer"))
 #assert.eq(bb.col(bb.group-by(bb.from-cols((a: (9223372036854775807, -9223372036854775807))), m: bb.median("a"), v: bb.mean("a")), "m"), (0.0,))
 #assert.eq(bb.col(bb.group-by(bb.from-cols((v: (-0.0, 0.0, 1.0))), u: bb.n-unique("v")), "u"), (2,))
-// A partial sum past 64 bits is caught too.
-#assert(catch(() => bb.group-by(bb.from-cols((x: (9000000000000000000, 9000000000000000000, -9000000000000000000))), s: bb.sum("x"))).contains("is too large for an integer"))
+// A sum whose total fits is exact even when a partial sum in row order would overflow.
+#assert.eq(bb.col(bb.group-by(bb.from-cols((x: (9000000000000000000, 9000000000000000000, -9000000000000000000))), s: bb.sum("x")), "s"), (9000000000000000000,))
 
-// Quantiles next to an infinity, as NumPy; undefined results are missing.
+// Quantiles next to an infinity give it (as R; NumPy gives NaN); undefined results are missing.
 #let infs = bb.read-csv(bytes("g,x\na,1\na,2\na,1e400\n"))
 #assert.eq(bb.col(bb.group-by(infs, "g", m: bb.median("x"), q: bb.quantile("x", 1), lo: bb.quantile("x", 0.25)), "m"), (2.0,))
 #assert.eq(bb.col(bb.group-by(infs, "g", q: bb.quantile("x", 1)), "q"), (float.inf,))
@@ -113,3 +113,10 @@
 #assert.eq(bb.col(bb.group-by(bb.from-cols((x: (-9223372036854775807, -1))), s: bb.sum("x")), "s"), (-9223372036854775807 - 1,))
 #assert(catch(() => bb.quantile(q: 0.5, "x")).contains("expected col and q as unnamed arguments"))
 #assert.eq(bb.col(bb.group-by(bb.from-cols((v: ("a", "b", "a", none))), u: bb.n-unique("v")), "u"), (2,))
+// A sum whose total fits is exact whatever the row order; huge opposite values interpolate.
+#assert.eq(bb.col(bb.group-by(bb.from-cols((x: (9223372036854775807, 1, -1))), s: bb.sum("x")), "s"), (9223372036854775807,))
+#assert.eq(bb.col(bb.group-by(bb.from-cols((x: (-1.7e308, 1.7e308))), m: bb.median("x")), "m"), (0.0,))
+#assert(catch(() => bb.sum(1, 2)).contains("bamboo.sum: expected col as unnamed argument, e.g."))
+// More than 10,000 values on the exact path (Typst caps while loops at 10,000 rounds).
+#let alt = range(10001).map(i => if calc.even(i) { 1000000000000000 } else { -1000000000000000 })
+#assert.eq(bb.col(bb.group-by(bb.from-cols((x: alt)), s: bb.sum("x")), "s"), (1000000000000000,))

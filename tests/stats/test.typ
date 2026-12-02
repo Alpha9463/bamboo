@@ -157,3 +157,8 @@
 #assert.eq(bb.names(bb.pivot(bb.from-cols((k: (text(red)[North], [South]), v: (1, 2))), columns: "k", value: bb.sum("v"))), ("North", "South"))
 // describe counts 0.0 and -0.0 as one distinct value.
 #assert.eq(bb.col(bb.describe(bb.from-cols((v: (0.0, -0.0, 1.0, none)))), "unique"), (2,))
+// whisker: 0 works when the box's width overflows.
+#assert.eq(bb.box-stats(bb.from-cols((v: (-1.7e308, -1.7e308, 1.7e308, 1.7e308))), "v", whisker: 0).outliers, ())
+// whisker: ∞ reaches the extremes, also when the box has no width.
+#let wi = bb.box-stats(bb.from-cols((v: (1.0, 2.0, 2.0, 2.0, 3.0))), "v", whisker: float.inf)
+#assert.eq((wi.whisker-low, wi.whisker-high, wi.outliers), (1.0, 3.0, ()))

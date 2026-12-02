@@ -95,13 +95,17 @@
 })
 
 
-/// Sorts rows by one or more columns, ascending or with `desc: true` descending. Missing
-/// values go last either way; equal rows keep their order.
+/// Sorts rows by one or more columns, ascending or with `desc: true` descending; give one
+/// direction per key to mix them, e.g. `sort(t, "region", "units", desc: (false, true))`.
+/// Missing values go last either way; equal rows keep their order.
 #let sort = verb("sort", (t, ..keys, desc: false) => {
   no-named("sort", keys)
   let keys = keys.pos()
   if keys.len() == 0 { fail("sort", "name at least one column to sort by") }
-  if type(desc) != bool { fail("sort", "desc must be true or false") }
+  let descs = if type(desc) == bool { keys.map(_ => desc) } else { desc }
+  if type(descs) != array or descs.len() != keys.len() or descs.any(d => type(d) != bool) {
+    fail("sort", "desc must be true, false or one of them per key, e.g. desc: (false, true)")
+  }
   expect-columns("sort", t, keys)
   for k in keys {
     if t.schema.at(k) not in sortable { fail("sort", "column " + repr(k) + " has type " + repr(t.schema.at(k)) + ", which can't be sorted") }
@@ -111,10 +115,30 @@
   // arrays compare about 100× faster than nested ones. Descending sorts ascending
   // with flags and index flipped, then reverses: values descend, missing values
   // still come last, and ties keep their original order.
-  let (present, missing, sign) = if desc { (1, 0, -1) } else { (0, 1, 1) }
+  // With mixed directions, each descending column becomes minus its rank among the
+  // column's distinct values (equal values, such as 0.0 and -0.0, share a rank), and the
+  // whole sort runs ascending.
+  let all-desc = descs.all(d => d)
+  let mixed = not all-desc and descs.any(d => d)
+  let neg-ranks(c) = {
+    let distinct = (:)
+    for x in c { if x != none { distinct.insert(repr(x), x) } }
+    let rank = (:)
+    let (r, prev) = (0, none)
+    for (i, x) in distinct.values().sorted().enumerate() {
+      if i == 0 or x != prev { r += 1 }
+      rank.insert(repr(x), -r)
+      prev = x
+    }
+    let out = ()
+    for x in c { out.push(if x == none { none } else { rank.at(repr(x)) }) }
+    out
+  }
+  let (present, missing, sign) = if all-desc { (1, 0, -1) } else { (0, 1, 1) }
   // a column without missing values needs no flag, so its key part is the column itself
   let parts = ()
-  for c in cols {
+  for (c, d) in cols.zip(descs) {
+    if mixed and d { c = neg-ranks(c) }
     if none not in c { parts.push(c); continue }
     let (f, v) = ((), ())
     for x in c { if x == none { f.push(missing); v.push(0) } else { f.push(present); v.push(x) } }
@@ -122,7 +146,7 @@
   }
   let order = ()
   for k in array.zip(..parts, range(0, sign * t.n, step: sign), range(t.n)).sorted() { order.push(k.last()) }
-  take(t, if desc { order.rev() } else { order })
+  take(t, if all-desc { order.rev() } else { order })
 })
 
 #let count-arg(fn, n) = {

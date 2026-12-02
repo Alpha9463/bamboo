@@ -16,7 +16,7 @@
 #let agg-args(fn, args, ..names) = {
   let names = names.pos()
   if args.named().len() > 0 or args.pos().len() != names.len() {
-    fail(fn, "expected " + names.join(" and ") + " as unnamed arguments, e.g. " + fn + "(\"x\"" + if names.len() > 1 { ", …" } else { "" } + ")")
+    fail(fn, "expected " + names.join(" and ") + " as unnamed argument" + if names.len() > 1 { "s" } else { "" } + ", e.g. " + fn + "(\"x\"" + if names.len() > 1 { ", …" } else { "" } + ")")
   }
   args.pos()
 }
@@ -37,7 +37,8 @@
   // on a rank exactly, or between equal values, the value itself; next to an infinity the
   // usual form would give 0 × ∞ or −∞ + ∞ (NaN), so weight the ends instead
   if f == 0 or a == b { a }
-  else if calc.abs(a) == float.inf or calc.abs(b) == float.inf { (1 - f) * a + f * b }
+  // (also when b − a overflows, for huge values of opposite sign)
+  else if calc.abs(b - a) == float.inf { (1 - f) * a + f * b }
   else { a + f * (b - a) }
 }
 
@@ -69,9 +70,17 @@
     // (A column's values are all ints or all floats; floats can't overflow.)
     if p.len() == 0 or int not in p.map(type) { return p.sum(default: 0) }
     if p.len() * calc.max(calc.abs(float(calc.min(..p))), calc.abs(float(calc.max(..p)))) < 9.2e18 { return p.sum() }
+    // Add the most negative value left while the sum is positive, otherwise the largest:
+    // each step then adds a value of the opposite sign or moves straight towards the
+    // total, so a step overflows only if the total does.
+    // (`for`, not `while`: Typst stops a while loop after 10,000 rounds.)
     let (lo, hi) = (-9223372036854775807 - 1, 9223372036854775807)
+    let q = p.sorted()
+    let (i, j) = (0, q.len() - 1)
     let s = 0
-    for v in p {
+    for _ in q {
+      let v = if s > 0 { q.at(i) } else { q.at(j) }
+      if s > 0 { i += 1 } else { j -= 1 }
       if (v > 0 and s > hi - v) or (v < 0 and s < lo - v) {
         fail("sum", "the sum of " + repr(col) + " is too large for an integer; convert the column to float first")
       }
