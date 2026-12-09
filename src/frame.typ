@@ -11,6 +11,8 @@
 #let fail(fn, msg) = panic("bamboo." + fn + ": " + msg)
 
 #let numeric = (int, float)
+#let int-lo = -9223372036854775807 - 1
+#let int-hi = 9223372036854775807
 #let sortable = (int, float, str, bool, datetime)
 
 #let no-named(fn, args) = if args.named().len() > 0 {
@@ -88,6 +90,15 @@
     out
   })
   if cols.len() == 1 { cols.first().map(repr) } else { array.zip(..cols).map(repr) }
+}
+
+// Row numbers per group of equal key values, groups in first-seen order.
+#let groups-of(t, keys) = {
+  let groups = (:)
+  for (i, id) in key-ids(t, keys).enumerate() {
+    if id in groups { groups.at(id).push(i) } else { groups.insert(id, (i,)) }
+  }
+  groups.values()
 }
 
 // A value as a column or group name: text as is, numbers via str, dates displayed,

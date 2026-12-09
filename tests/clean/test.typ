@@ -87,3 +87,22 @@
 #let tl = bb.from-cols((k: (datetime(year: 2024, month: 1, day: 1),), l: (1,)))
 #let tr = bb.from-cols((k: (datetime(hour: 9, minute: 0, second: 0),), r: (2,)))
 #assert(catch(() => bb.join(tl, tr, on: "k", how: "full")).contains("bamboo.join: column \"k\" mixes times of day with dates"))
+
+// replace: a dictionary for text, (old, new) pairs for any type and for missing values
+#let codes = bb.from-cols((r: ("N", "S", none, "N"), q: (1, 2, 3, none), f: (1.0, -0.0, 2.5, none), d: (datetime(year: 2025, month: 1, day: 1), none, none, none)))
+#assert.eq(bb.col(bb.replace(codes, r: (N: "North", S: "South")), "r"), ("North", "South", none, "North"))
+#assert.eq(bb.col(bb.replace(codes, r: ((none, "?"), ("N", none))), "r"), (none, "S", "?", none))
+#assert.eq(bb.col(bb.replace(codes, q: ((1, 10), (2.0, 20))), "q"), (10, 20, 3, none))
+#assert.eq(bb.col(bb.replace(codes, f: ((0, 9.0), (1, 8.5))), "f"), (8.5, 9.0, 2.5, none))
+#assert.eq(bb.col(bb.replace(codes, q: ((1, "one"), (2, "two"), (3, "three"), (none, "?"))), "q"), ("one", "two", "three", "?"))
+#assert.eq(bb.schema(bb.replace(codes, q: ((1, 1.5),))).q, float)
+#assert.eq(bb.schema(bb.replace(codes, q: ((7, 1.5),))).q, int) // nothing replaced: type kept
+#assert.eq(bb.col(bb.replace(codes, d: ((datetime(year: 2025, month: 1, day: 1), none),)), "d"), (none,) * 4)
+#assert.eq(bb.pipe(codes, bb.replace(r: (N: "n"))), bb.replace(codes, r: (N: "n")))
+#assert(catch(() => bb.replace(codes, q: ("1": 5))).contains("so give (old, new) pairs"))
+#assert(catch(() => bb.replace(codes, q: (("1", 5),))).contains("has type int, but \"1\" has type str"))
+#assert(catch(() => bb.replace(codes, q: ((1, 5), (1.0, 6)))).contains("replaced twice"))
+#assert(catch(() => bb.replace(codes, q: ((1, "one"),))).contains("mixes"))
+#assert(catch(() => bb.replace(codes, q: (1, 2))).contains("array of (old, new) pairs"))
+#assert(catch(() => bb.replace(codes, "r")).contains("write replacements as column: mapping"))
+#assert.eq(bb.col(bb.replace(codes, q: ((1, 10), (none, 0))), "q"), (10, 2, 3, 0)) // the documented example

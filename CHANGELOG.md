@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Formulas: `filter` and `mutate` take Typst code over column names, as a string or raw text, e.g. `mutate(total: "price * qty")`. When a value a formula uses is missing, `mutate` gives `none` and `filter` leaves the row out. Formulas run about twice as fast as functions.
 - `expr(formula, ..values)` passes values from the document into a formula.
+- Column operations for `mutate`: `cumsum`, `lag`, `lead`, `diff`, `pct-change`, `rank`, `rolling` (any aggregation over a moving window), `fill-forward`, `fill-backward` and `cut` (numbers into labelled bins).
+- `mutate` takes aggregations, giving their value on every row, e.g. `total: sum("units")`; with `by:`, aggregations and column operations work per group.
+- `replace` swaps values for others; `value-counts` counts the rows of each distinct value, most common first.
+- `join` pairs keys with different names: `on: (id: "customer")`.
+
+### Changed
+
+- `mutate(by: …)` now groups rows, so it no longer makes a column named `by`; rename a column to `by` afterwards instead.
 
 ## 0.1.0 - 2026-12-03
 

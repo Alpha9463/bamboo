@@ -198,11 +198,15 @@ resolved inside the package. The examples in this manual use a small file of mon
   the row as a dictionary, `r => r.units > 10`. A function must test for missing values
   (`none`) itself; a formula leaves those rows out.
 ]
-#fn("mutate(t, ..cols)")[
-  Adds or replaces columns, written `name: formula`, `name: row => value` or `name: array`.
-  Every column is computed from the original frame, so a column made in the same call can't
-  be used by another. Columns you don't touch keep their types. A plain string is a formula,
-  so text needs quotes inside it: ``` label: `"North"` ```.
+#fn("mutate(t, ..cols, by: none)")[
+  Adds or replaces columns, written `name: formula`, `name: row => value`, `name: array`, an
+  aggregation (its value on every row, e.g. `total: bb.sum("units")`) or a column operation
+  (e.g. `prev: bb.lag("units")`, see below). With `by:` (a column or an array of columns),
+  aggregations and column operations work within each group: `by: "region"` gives each row
+  its region's total (formulas and functions work row by row, so `by:` needs at least one
+  aggregation or column operation). Every column is computed from the original frame, so a column made in
+  the same call can't be used by another. Columns you don't touch keep their types. A plain
+  string is a formula, so text needs quotes inside it: ``` label: `"North"` ```.
 ]
 #fn("expr(formula, ..values)")[
   A formula that uses values from your document, passed by name:
@@ -225,6 +229,41 @@ resolved inside the package. The examples in this manual use a small file of mon
 ))
 ```)
 
+= Running totals, ranks and windows
+
+Column operations are values for `mutate` that see a whole column at once, in row order (sort
+first), and give one value per row. With `mutate(by: …)` they restart for each group.
+
+#block({
+  set par(justify: false)
+  table(columns: 2, stroke: none, inset: 4pt,
+  [`cumsum(col)`], [running total; a missing value gives `none` and the total carries on (after ∞ + −∞, the rest are `none`)],
+  [`lag(col, n)`, `lead(col, n)`], [the value `n` rows earlier or later (default 1); `none` where there is none],
+  [`diff(col, n)`], [the value minus the one `n` rows earlier],
+  [`pct-change(col, n)`], [relative change from `n` rows earlier: `0.1` is a rise of 10% (`none` from 0)],
+  [`rank(col, desc: false,` \ `  method: "average")`], [1 for the smallest value (the largest with `desc: true`); ties get the `"average"` rank (a float), the `"min"` or `"max"` rank, a `"dense"` rank without gaps, or ranks in row order (`"first"`). Missing values get `none`],
+  [`rolling(agg, n)`], [an aggregation over the last `n` rows, e.g. `rolling(bb.mean("units"), 3)`; the first `n − 1` rows get `none`. Missing values are skipped as in `group-by` (a `sum` of nothing is 0), and time grows with the window size],
+  [`fill-forward(col)`, `fill-backward(col)`], [fills each missing value with the last present value before it, or the next one after it],
+  [`cut(col, edges, labels: auto)`], [puts numbers into bins between ascending edges (`float.inf` is allowed): bins include their start, and the last also its end, as in `hist`. Gives labels such as `"[0, 50)"`, or the matching one of `labels`; values outside the edges give `none`],
+)})
+
+#example(```
+#bb.table(bb.pipe(sales,
+  bb.filter(`product == "Tea"`),
+  bb.sort("date"),
+  bb.mutate(
+    running: bb.cumsum("units"),
+    change: bb.diff("units"),
+    avg3: bb.rolling(bb.mean("units"), 3),
+    region-total: bb.sum("units"),
+    by: "region",
+  ),
+  bb.select("date", "region", "units", "running", "change", "avg3", "region-total"),
+  bb.sort("region", "date"),
+  bb.head(6),
+), digits: 1)
+```)
+
 = Cleaning
 
 #fn("drop-missing(t, ..names)")[
@@ -235,12 +274,24 @@ resolved inside the package. The examples in this manual use a small file of mon
   (integers and floats may mix); a column whose values are all missing takes the value's type (one with no rows keeps its
   type).
 ]
+#fn("replace(t, ..maps)")[
+  Replaces values, written `column: mapping`: a dictionary from text to new values,
+  `region: (N: "North", S: "South")`, or, for values of any type and for missing ones, an
+  array of `(old, new)` pairs, `code: ((1, 10), (none, 0))`. Other values are kept, so the
+  new values must keep the column one type (integers and floats may mix). To carry values
+  forward instead, use `fill-forward` (see above).
+]
+#fn("value-counts(t, ..names)")[
+  Counts the rows of each distinct combination of the named columns (all columns by
+  default), most common first, in a column named `count`. Missing values are counted too.
+]
 #fn("distinct(t, ..names)")[
   Keeps the first row of each distinct combination of the named columns (all columns by
   default), in their original order. All columns are kept.
 ]
 
 #example(```
+#bb.table(bb.value-counts(sales, "product"))
 #bb.table(bb.pipe(sales,
   bb.fill-missing(price: 0),
   bb.distinct("region", "product"),
@@ -319,7 +370,9 @@ $infinity$ and $-infinity$) is missing:
 ]
 
 #fn("join(left, right, on: none, how: \"inner\", suffix: \"_right\")")[
-  Joins two frames on one or more key columns (`on: "id"` or `on: ("a", "b")`).
+  Joins two frames on one or more key columns (`on: "id"` or `on: ("a", "b")`). Keys with
+  different names are paired left to right, `on: (id: "customer")`; the result keeps the
+  left name.
   - `how`: `"inner"` (matching rows), `"left"` (all left rows), `"full"` (all rows),
     `"semi"` (left rows that have a match) or `"anti"` (left rows that don't).
   - `suffix`: added to right-hand column names that clash with left-hand ones.

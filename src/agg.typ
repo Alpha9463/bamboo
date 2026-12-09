@@ -1,4 +1,4 @@
-#import "frame.typ": fail, type-name, numeric, sortable
+#import "frame.typ": fail, type-name, numeric, sortable, expect-columns, all-missing, int-lo, int-hi
 
 // An aggregation for `group-by`: the column it reads (`none`: the whole group)
 // and how it reduces a group's values. `needs` limits the column types it accepts.
@@ -22,6 +22,16 @@
 }
 
 #let is-agg(x) = type(x) == dictionary and x.at("__agg", default: false) == true
+
+// Checks the column an aggregation or column operation reads, and its type.
+#let expect-input(fn, t, a) = if a.col != none {
+  expect-columns(fn, t, (a.col,))
+  let ty = t.schema.at(a.col)
+  // an all-missing column is typed str but stands for any type
+  if a.needs != none and ty not in a.needs and not all-missing(t.cols.at(a.col)) {
+    fail(fn, a.fn + "(" + repr(a.col) + ") needs a column of type " + a.needs.map(repr).join(" or ") + ", but it has type " + repr(ty))
+  }
+}
 
 #let present(vs) = { let p = (); for v in vs { if v != none { p.push(v) } }; p }
 
@@ -75,14 +85,13 @@
     // each step then adds a value of the opposite sign or moves straight towards the
     // total, so a step overflows only if the total does.
     // (`for`, not `while`: Typst stops a while loop after 10,000 rounds.)
-    let (lo, hi) = (-9223372036854775807 - 1, 9223372036854775807)
     let q = p.sorted()
     let (i, j) = (0, q.len() - 1)
     let s = 0
     for _ in q {
       let v = if s > 0 { q.at(i) } else { q.at(j) }
       if s > 0 { i += 1 } else { j -= 1 }
-      if (v > 0 and s > hi - v) or (v < 0 and s < lo - v) {
+      if (v > 0 and s > int-hi - v) or (v < 0 and s < int-lo - v) {
         fail("sum", "the sum of " + repr(col) + " is too large for an integer; convert the column to float first")
       }
       s += v

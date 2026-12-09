@@ -41,8 +41,13 @@ What it covers:
   Formulas run about twice as fast as functions.
 - **Transforming:** `select`, `drop`, `rename`, `filter`, `mutate`, `sort`, `head`, `tail`,
   `group-by` with 13 aggregations, `pivot`, `unpivot` and `join` (inner, left, full, semi,
-  anti). Every verb works directly or as a step in `pipe`; `concat(a, b, …)` stacks frames.
-- **Cleaning:** `drop-missing`, `fill-missing` and `distinct`.
+  anti; keys may have different names). Every verb works directly or as a step in `pipe`;
+  `concat(a, b, …)` stacks frames.
+- **Column operations:** `mutate` takes running totals, previous and next values, differences,
+  percentage changes, ranks, moving averages, bins (`cut`) and forward or backward fills, such as
+  `prev: bb.lag("units")`, and aggregations such as `total: bb.sum("units")`. With
+  `by: "region"` they work per group.
+- **Cleaning:** `drop-missing`, `fill-missing`, `replace`, `value-counts` and `distinct`.
 - **Statistics:** `describe`, `corr` and `ols` (least squares with standard errors and R²).
 - **Output:** `table` renders a frame (`digits: 2` for fixed decimals); `col`, `hist` and `box-stats` feed
   [Lilaq](https://typst.app/universe/package/lilaq) plots.

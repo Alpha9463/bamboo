@@ -51,7 +51,7 @@
 #assert.eq(bb.nrow(bb.filter(empty, "w > 1")), 0)
 
 // errors
-#assert(catch(() => bb.mutate(t, x: 5)).contains("must be a formula, a function or an array of 5 values"))
+#assert(catch(() => bb.mutate(t, x: 5)).contains("must be a formula, a function, an aggregation, a column operation or an array of 5 values"))
 
 // comments, argument names and dictionary keys don't count as using a column
 #let k = bb.from-cols((name: ("a", "bb", "c"), score: (3, none, 1), w: (1.0, 2.0, 3.0), digits: (none, none, none)))

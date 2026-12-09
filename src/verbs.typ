@@ -1,6 +1,23 @@
-#import "frame.typ": fail, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, key-ids, all-missing, unify-dates, label-of, type-name, check-times, numeric, sortable, no-named, expect-unique
-#import "agg.typ": is-agg
+#import "frame.typ": fail, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, key-ids, groups-of, all-missing, unify-dates, label-of, type-name, check-times, numeric, sortable, no-named, expect-unique, is-date, midnight
+#import "agg.typ": is-agg, expect-input, count
 #import "formula.typ": is-formula, eval-formula
+#import "window.typ": is-op
+
+// Result types from aggregations' and column operations' `gives`: a result column whose
+// values are all missing gets that type, and `sum`'s 0 (no values) is 0.0 for a float column.
+#let typed-results(t, result, specs) = {
+  for (name, a) in specs {
+    if a.gives == none { continue }
+    let src = if a.col == none { none } else { t.schema.at(a.col) }
+    if all-missing(result.cols.at(name)) {
+      result.schema.insert(name, if a.gives == "same" { src } else { a.gives })
+    } else if a.gives == "same" and src == float and result.schema.at(name) == int {
+      result.schema.insert(name, float)
+      result.cols.insert(name, result.cols.at(name).map(v => if v == none { none } else { float(v) }))
+    }
+  }
+  result
+}
 
 // Makes a verb usable both ways: `verb(t, ..args)` applies it now;
 // `verb(..args)` without a frame returns a step for `pipe`.
@@ -94,20 +111,53 @@
 })
 
 /// Adds or replaces columns, written `name: formula` (e.g. `total: "price * qty"`),
-/// `name: row => value`, or `name: array` of values. Every column is computed from the
-/// original frame, so a new column can't use another one made in the same call.
-#let mutate = verb("mutate", (t, ..cols) => {
+/// `name: row => value`, `name: array` of values, an aggregation (its value on every row,
+/// e.g. `total: sum("x")`) or a column operation (e.g. `prev: lag("x")`). With `by:`,
+/// aggregations and column operations work within each group of the named column(s).
+/// Every column is computed from the original frame, so a new column can't use another
+/// one made in the same call.
+#let mutate = verb("mutate", (t, ..cols, by: none) => {
   if cols.pos().len() > 0 { fail("mutate", "write new columns as name: formula, e.g. total: \"price * qty\"") }
+  let by = if by == none { () } else if type(by) == str { (by,) } else if type(by) == array { by }
+    else { fail("mutate", "by must name the column(s) to group by, e.g. by: \"region\" (to make a column named \"by\", use rename afterwards)") }
+  for k in by {
+    if type(k) == str and k not in t.cols {
+      fail("mutate", "by: names the column(s) to group by, and there is no column named " + repr(k) + " (to make a column named \"by\", use rename afterwards)")
+    }
+  }
+  expect-columns("mutate", t, by)
+  if by.len() > 0 and not cols.named().values().any(f => is-agg(f) or is-op(f)) {
+    fail("mutate", "by: only groups aggregations and column operations, e.g. total: bamboo.sum(\"x\"); formulas, functions and arrays work row by row (to make a column named \"by\", use rename afterwards)")
+  }
+  expect-unique("mutate", by, what: "a by column")
+  let members = if by.len() > 0 { groups-of(t, by) } else { () }
+  // `f` maps a group's values, in row order, to one result each
+  let per-group(vals, f) = {
+    if by.len() == 0 { return f(vals) }
+    let out = (none,) * t.n
+    for m in members {
+      let vs = ()
+      for i in m { vs.push(vals.at(i)) }
+      for (i, r) in m.zip(f(vs)) { out.at(i) = r }
+    }
+    out
+  }
   let all = if cols.named().values().any(f => type(f) == function) { rows(t) } else { () }
   let added = (:)
   for (name, f) in cols.named() {
     added.insert(name, if type(f) == function { all.map(f) }
       else if is-formula(f) { eval-formula("mutate", t, f) }
+      else if is-agg(f) or is-op(f) {
+        expect-input("mutate", t, f)
+        // `count()` reads no column; it only needs the group's size
+        let vals = if f.col == none { range(t.n) } else { t.cols.at(f.col) }
+        per-group(vals, if is-op(f) { f.compute } else { vs => ((f.reduce)(vs),) * vs.len() })
+      }
       else if type(f) == array and f.len() == t.n { f }
-      else { fail("mutate", "column " + repr(name) + " must be a formula, a function or an array of " + str(t.n) + " values") })
+      else { fail("mutate", "column " + repr(name) + " must be a formula, a function, an aggregation, a column operation or an array of " + str(t.n) + " values") })
   }
   // only new and replaced columns are typed again; the rest keep their types
-  let new = build("mutate", added, t.n)
+  let new = typed-results(t, build("mutate", added, t.n), cols.named().pairs().filter(((_, f)) => is-agg(f) or is-op(f)))
   make(t.schema + new.schema, t.cols + new.cols, t.n)
 })
 
@@ -191,29 +241,17 @@
   expect-unique(fn, keys, what: "a key column")
   if aggs.len() == 0 { fail(fn, "name at least one aggregation, e.g. total: bamboo.sum(\"x\")") }
   for (name, a) in aggs {
+    if is-op(a) { fail(fn, repr(name) + ": " + a.name + " is a column operation, which gives one value per row; use it in mutate") }
     if not is-agg(a) { fail(fn, repr(name) + " must be an aggregation such as bamboo.sum(\"x\"), found " + type-name(a)) }
     if name in keys { fail(fn, repr(name) + " is already a key column") }
-    if a.col != none {
-      expect-columns(fn, t, (a.col,))
-      let ty = t.schema.at(a.col)
-      // an all-missing column is typed str but stands for any type
-      if a.needs != none and ty not in a.needs and not all-missing(t.cols.at(a.col)) {
-        fail(fn, a.fn + "(" + repr(a.col) + ") needs a column of type " + a.needs.map(repr).join(" or ") + ", but it has type " + repr(ty))
-      }
-    }
+    expect-input(fn, t, a)
   }
 
   // Rows per group, in first-seen order; groups are told apart by the repr of their key values.
   // Keys are built with zip: passing whole columns to a function called per row
   // would make Typst hash each column on every call (quadratic time).
   let key-cols = keys.map(k => t.cols.at(k))
-  let groups = (:)
-  if keys.len() > 0 {
-    for (i, id) in key-ids(t, keys).enumerate() {
-      if id in groups { groups.at(id).push(i) } else { groups.insert(id, (i,)) }
-    }
-  }
-  let members = if keys.len() == 0 { (range(t.n),) } else { groups.values() }
+  let members = if keys.len() == 0 { (range(t.n),) } else { groups-of(t, keys) }
 
   let out = (:)
   for (k, c) in keys.zip(key-cols) { out.insert(k, members.map(m => c.at(m.first()))) }
@@ -226,19 +264,8 @@
     }
     out.insert(name, vals.map(a.reduce))
   }
-  let result = build(fn, out, members.len())
+  let result = typed-results(t, build(fn, out, members.len()), aggs)
   for k in keys { result.schema.insert(k, t.schema.at(k)) } // keep key types even if every key is missing
-  for (name, a) in aggs {
-    if a.gives == none or not all-missing(result.cols.at(name)) { continue }
-    result.schema.insert(name, if a.gives == "same" { t.schema.at(a.col) } else { a.gives })
-  }
-  // `sum` gives 0 for a group with no values; in a float column that should be 0.0
-  for (name, a) in aggs {
-    if a.gives == "same" and t.schema.at(a.col) == float and result.schema.at(name) == int {
-      result.schema.insert(name, float)
-      result.cols.insert(name, result.cols.at(name).map(v => if v == none { none } else { float(v) }))
-    }
-  }
   if keys.len() > 0 and keys.all(k => t.schema.at(k) in sortable) { sort(result, ..keys) } else { result }
 }
 
@@ -343,6 +370,48 @@
   make(t.schema + new.schema, t.cols + new.cols, t.n)
 })
 
+/// Replaces values, written `column: mapping`: a dictionary from text to new values, e.g.
+/// `replace(t, region: (N: "North", S: "South"))`, or, for values of any type and for
+/// missing values, an array of `(old, new)` pairs, e.g. `replace(t, code: ((1, 10), (none, 0)))`.
+/// Other values are kept, so the new values must keep the column one type (numbers may mix).
+#let replace = verb("replace", (t, ..maps) => {
+  if maps.pos().len() > 0 { fail("replace", "write replacements as column: mapping, e.g. region: (N: \"North\")") }
+  let maps = maps.named()
+  expect-columns("replace", t, maps.keys())
+  let added = (:)
+  for (name, m) in maps {
+    let (ty, c) = (t.schema.at(name), t.cols.at(name))
+    let pairs = if type(m) == dictionary {
+      if ty != str and not all-missing(c) {
+        fail("replace", "column " + repr(name) + " has type " + repr(ty) + ", so give (old, new) pairs, e.g. ((1, \"one\"),)")
+      }
+      m.pairs()
+    } else if type(m) == array and m.all(p => type(p) == array and p.len() == 2) { m }
+    else { fail("replace", "the mapping for " + repr(name) + " must be a dictionary, e.g. (N: \"North\"), or an array of (old, new) pairs, e.g. ((1, \"one\"),)") }
+    // keyed as `key-ids` keys the column: -0.0 as 0.0, a plain date as midnight
+    let lookup = (:)
+    for (old, new) in pairs {
+      if old != none and type(old) != ty and not (type(old) in numeric and ty in numeric) and not all-missing(c) {
+        fail("replace", "column " + repr(name) + " has type " + repr(ty) + ", but " + repr(old) + " has type " + type-name(old))
+      }
+      // numbers in the column's type, so 1 finds 1.0 and 2.0 finds 2
+      let old = if ty == float and type(old) == int { float(old) }
+        else if ty == int and type(old) == float and calc.fract(old) == 0 and calc.abs(old) < 9e18 { int(old) } else { old }
+      let k = repr(if type(old) == float { old + 0.0 } else if type(old) == datetime and is-date(old) { midnight(old) } else { old })
+      if k in lookup { fail("replace", repr(old) + " is replaced twice in column " + repr(name)) }
+      lookup.insert(k, new)
+    }
+    let (out, changed) = ((), false)
+    for (v, id) in c.zip(key-ids(t, (name,))) {
+      if id in lookup { out.push(lookup.at(id)); changed = true } else { out.push(v) }
+    }
+    // a column with nothing replaced keeps its type (also with zero rows)
+    if changed { added.insert(name, out) }
+  }
+  let new = build("replace", added, t.n)
+  make(t.schema + new.schema, t.cols + new.cols, t.n)
+})
+
 /// Keeps the first row of each distinct combination of the named columns (all columns by
 /// default), in their original order. All columns are kept.
 #let distinct = verb("distinct", (t, ..names) => {
@@ -356,6 +425,16 @@
     if id not in seen { seen.insert(id, none); keep.push(i) }
   }
   take(t, keep)
+})
+
+/// Counts the rows of each distinct combination of the named columns (all columns by
+/// default), most common first; ties are sorted as `group-by` sorts groups. The counts are in
+/// a column named "count". Missing values are counted like any other value.
+#let value-counts = verb("value-counts", (t, ..names) => {
+  no-named("value-counts", names)
+  let names = if names.pos().len() == 0 { t.cols.keys() } else { names.pos() }
+  if "count" in names { fail("value-counts", "the counts go in a column named \"count\", so rename the column \"count\" first") }
+  sort(group-impl("value-counts", t, names, (count: count())), "count", desc: true)
 })
 
 /// Turns columns into rows (the inverse of `pivot`): each named column becomes one row per
@@ -397,33 +476,36 @@
 
 #let join-impl(left, right, on: none, how: "inner", suffix: "_right") = {
   expect-frame("join", right)
-  let on = if type(on) == str { (on,) } else if type(on) == array and on.len() > 0 { on } else {
-    fail("join", "on must name the key column(s), e.g. on: \"id\" or on: (\"a\", \"b\")")
-  }
+  // a dictionary pairs differently named keys, left: "right"
+  let (on, ron) = if type(on) == str { ((on,), (on,)) } else if type(on) == array and on.len() > 0 { (on, on) }
+    else if type(on) == dictionary and on.len() > 0 and on.values().all(v => type(v) == str) { (on.keys(), on.values()) }
+    else { fail("join", "on must name the key column(s), e.g. on: \"id\", on: (\"a\", \"b\") or on: (id: \"customer\")") }
   if how not in ("inner", "left", "full", "semi", "anti") {
     fail("join", "how must be \"inner\", \"left\", \"full\", \"semi\" or \"anti\", found " + repr(how))
   }
   if type(suffix) != str or suffix == "" { fail("join", "suffix must be a non-empty string") }
   expect-columns("join", left, on)
-  expect-columns("join", right, on)
-  for k in on {
-    let (a, b) = (left.schema.at(k), right.schema.at(k))
+  expect-columns("join", right, ron)
+  expect-unique("join", ron, what: "a key column")
+  let rkey = on.zip(ron).to-dict()
+  for (k, rk) in rkey {
+    let (a, b) = (left.schema.at(k), right.schema.at(rk))
     // an all-missing column is typed str but stands for any type, so it can join anything
-    if a != b and not (all-missing(left.cols.at(k)) or all-missing(right.cols.at(k))) {
-      fail("join", "key " + repr(k) + " is " + repr(a) + " on the left but " + repr(b) + " on the right")
+    if a != b and not (all-missing(left.cols.at(k)) or all-missing(right.cols.at(rk))) {
+      fail("join", "key " + repr(k) + " is " + repr(a) + " on the left but " + (if rk != k { repr(rk) + " is " } else { "" }) + repr(b) + " on the right")
     }
   }
 
   // Index the right rows by key. Missing keys never match (as in SQL). Keys are
   // built with zip, never by passing whole columns to a per-row function.
-  let ids(t) = {
+  let ids(t, on) = {
     let out = ()
     for (kv, id) in array.zip(..on.map(k => t.cols.at(k))).zip(key-ids(t, on)) { out.push(if none in kv { none } else { id }) }
     out
   }
-  let lids = ids(left)
+  let lids = ids(left, on)
   let index = (:)
-  for (j, id) in ids(right).enumerate() {
+  for (j, id) in ids(right, ron).enumerate() {
     if id == none { continue }
     if id in index { index.at(id).push(j) } else { index.insert(id, (j,)) }
   }
@@ -452,17 +534,17 @@
   let cols = (:)
   for (k, c) in left.cols {
     // a full join's key values may all come from the right when the left keys are all missing
-    let from-right = k in on and how == "full" and all-missing(c) and not all-missing(right.cols.at(k))
-    schema.insert(k, if from-right { right.schema.at(k) } else { left.schema.at(k) })
+    let from-right = k in on and how == "full" and all-missing(c) and not all-missing(right.cols.at(rkey.at(k)))
+    schema.insert(k, if from-right { right.schema.at(rkey.at(k)) } else { left.schema.at(k) })
     // Unmatched right rows (full join) take their key values from the right.
     // a date-only key joined to a datetime key would mix the two, so dates become midnight
     let vals = pick(c, li)
-    if k in on and how == "full" { let rc = right.cols.at(k); for (n, (i, j)) in li.zip(ri).enumerate() { if i == none { vals.at(n) = rc.at(j) } } }
+    if k in on and how == "full" { let rc = right.cols.at(rkey.at(k)); for (n, (i, j)) in li.zip(ri).enumerate() { if i == none { vals.at(n) = rc.at(j) } } }
     if k in on and schema.at(k) == datetime { check-times("join", k, vals); vals = unify-dates(vals) }
     cols.insert(k, vals)
   }
   for (k, c) in right.cols {
-    if k in on { continue }
+    if k in ron { continue }
     let name = if k in left.cols { k + suffix } else { k }
     if name in cols { fail("join", "column " + repr(name) + " would appear twice; choose another suffix") }
     schema.insert(name, right.schema.at(k))
@@ -471,7 +553,9 @@
   make(schema, cols, li.len())
 }
 
-/// Joins two frames on key columns: `join(left, right, on: "id", how: "left")`.
+/// Joins two frames on key columns: `join(left, right, on: "id", how: "left")`. Keys with
+/// different names are paired as `on: (id: "customer")` (left: "right"); the result keeps the
+/// left name.
 /// - how: "inner" (matching rows), "left" (all left rows), "full" (all rows),
 ///   "semi" (left rows with a match), "anti" (left rows without one).
 /// - Right columns whose names clash get `suffix` (default "_right").

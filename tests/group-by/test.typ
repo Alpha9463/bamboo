@@ -120,3 +120,13 @@
 // More than 10,000 values on the exact path (Typst caps while loops at 10,000 rounds).
 #let alt = range(10001).map(i => if calc.even(i) { 1000000000000000 } else { -1000000000000000 })
 #assert.eq(bb.col(bb.group-by(bb.from-cols((x: alt)), s: bb.sum("x")), "s"), (1000000000000000,))
+
+// value-counts: most common first, ties in key order, missing values counted
+#let vc = bb.from-cols((k: ("b", "a", none, "b", "a", "c", "b"), m: (1, 1, 1, 2, 1, 1, 1)))
+#assert.eq(bb.col(bb.value-counts(vc, "k"), "k"), ("b", "a", "c", none))
+#assert.eq(bb.col(bb.value-counts(vc, "k"), "count"), (3, 2, 1, 1))
+#assert.eq(bb.col(bb.value-counts(vc), "count"), (2, 2, 1, 1, 1))
+#assert.eq(bb.names(bb.value-counts(vc)), ("k", "m", "count"))
+#assert.eq(bb.pipe(vc, bb.value-counts("k")), bb.value-counts(vc, "k"))
+#assert.eq(bb.nrow(bb.value-counts(bb.head(vc, 0), "k")), 0)
+#assert(catch(() => bb.value-counts(bb.rename(vc, count: "m"), "count")).contains("rename the column"))
