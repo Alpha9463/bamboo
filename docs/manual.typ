@@ -70,7 +70,7 @@ resolved inside the package. The examples in this manual use a small file of mon
 
 #example(```
 #let summary = bb.pipe(sales,
-  bb.filter(r => not r.returned),
+  bb.filter("not returned"),
   bb.group-by("region", units: bb.sum("units"), orders: bb.count()),
   bb.sort("units", desc: true),
 )
@@ -88,7 +88,28 @@ resolved inside the package. The examples in this manual use a small file of mon
   floats in one column become floats; other mixtures are errors, and so are times of day
   mixed with dates.
 / Missing values: are `none`. Statistics skip them, sorts put them last, joins never match
-  them. A column with no values at all is typed `str` but works wherever another type is needed.
+  them, and formulas give `none` for them. A column with no values at all is typed `str` but
+  works wherever another type is needed.
+/ Formulas: `filter` and `mutate` take Typst code that uses column names as variables, as a
+  string (`"price * qty"`) or as raw text in backticks, which needs no escaped quotes
+  (``` `region == "North"` ```). The code runs once per row and can be any Typst expression,
+  e.g. `calc.round(price, digits: 2)` or `if units > 10 { "big" } else { "small" }`.
+  Formulas run about twice as fast as functions.
+  - If a column the formula uses is missing in a row, the result is `none` (`filter` leaves
+    the row out), so formulas need no `none` checks, but they also can't test for missing
+    values: use a function, `fill-missing` or `drop-missing` for that.
+  - A formula is a code block: Typst joins the values of all its expressions, so when it has
+    several, all but the last should be `let`s.
+  - Put spaces around a minus: in code, Typst reads `price-qty` as one name.
+  - A column name hides a Typst function of the same name (e.g. a column `type`). A local
+    variable or closure parameter with a column's name counts as a use of that column, and
+    so does any word matching a column after the first content block (`[...]`) or math
+    (`$...$`) in the formula. Such a column's missing values blank rows too, and it can't
+    share a name with a value passed to `expr`.
+  - A column whose name isn't a valid Typst variable (it has a space, or is a word such as
+    `in` or `none`) needs a function: `r => r.at("unit price")`.
+  - A mistake in a formula is reported inside bamboo; the trace below the error shows your
+    call. On a frame with no rows a formula never runs, so a mistake goes unnoticed there.
 / Verbs: take a frame first and return a new frame (frames are never changed in place).
   Called without the frame, a verb returns a _step_ for `bb.pipe`:
   `bb.sort(t, "x")` and `bb.pipe(t, bb.sort("x"))` give the same result. As a step, `join`
@@ -120,7 +141,7 @@ resolved inside the package. The examples in this manual use a small file of mon
     errors, except that malformed CSV (e.g. a row with too few fields) stops with Typst's
     own `csv()` error.
   Values are read as written: spaces are not trimmed, so `"East "` and `"East"` are
-  different groups; clean them with `mutate`, e.g. `region: r => r.region.trim()`.
+  different groups; clean them with `mutate`, e.g. `region: "region.trim()"`.
   Error messages count the header as row 1 and skip blank lines.
 ]
 
@@ -172,14 +193,20 @@ resolved inside the package. The examples in this manual use a small file of mon
   Keeps only the named columns (in the given order), or removes them.
 ]
 #fn("rename(t, ..pairs)")[Renames columns, written `new: "old"`; column order is kept.]
-#fn("filter(t, pred)")[
-  Keeps the rows for which `pred(row)` returns `true`; `row` is a dictionary of the row's
-  values. Remember that missing values are `none`: test for them before comparing.
+#fn("filter(t, cond)")[
+  Keeps the rows for which `cond` is `true`: a formula, e.g. `"units > 10"`, or a function of
+  the row as a dictionary, `r => r.units > 10`. A function must test for missing values
+  (`none`) itself; a formula leaves those rows out.
 ]
 #fn("mutate(t, ..cols)")[
-  Adds or replaces columns, written `name: row => value` or `name: array`. Every function
-  sees the original row, so a column made in the same call can't be used by another. Columns
-  you don't touch keep their types.
+  Adds or replaces columns, written `name: formula`, `name: row => value` or `name: array`.
+  Every column is computed from the original frame, so a column made in the same call can't
+  be used by another. Columns you don't touch keep their types. A plain string is a formula,
+  so text needs quotes inside it: ``` label: `"North"` ```.
+]
+#fn("expr(formula, ..values)")[
+  A formula that uses values from your document, passed by name:
+  ``` bb.expr(`price * rate`, rate: 1.2)```. A value can't share a name with a column the formula uses.
 ]
 #fn("sort(t, ..keys, desc: false)")[
   Sorts by one or more columns, descending with `desc: true`; give one direction per key to
@@ -190,8 +217,8 @@ resolved inside the package. The examples in this manual use a small file of mon
 
 #example(```
 #bb.table(bb.pipe(sales,
-  bb.filter(r => r.price != none and r.region == "North"),
-  bb.mutate(revenue: r => r.units * r.price),
+  bb.filter(`region == "North"`),
+  bb.mutate(revenue: "units * price"),
   bb.select("date", "product", "revenue"),
   bb.sort("revenue", desc: true),
   bb.head(3),
@@ -330,8 +357,7 @@ $infinity$ and $-infinity$) is missing:
 ]
 
 #example(```
-#let revenue(r) = if r.price == none { none } else { r.units * r.price }
-#let r = bb.corr(bb.mutate(sales, revenue: revenue))
+#let r = bb.corr(bb.mutate(sales, revenue: "units * price"))
 #bb.table(r, digits: 2)
 ```)
 

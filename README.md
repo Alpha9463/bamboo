@@ -20,7 +20,7 @@ web editor; everything else is plain Typst.
 #let sales = bb.read-csv(path("sales.csv"))
 
 #let summary = bb.pipe(sales,
-  bb.filter(r => not r.returned),
+  bb.filter("not returned"),
   bb.group-by("region", units: bb.sum("units"), orders: bb.count()),
   bb.sort("units", desc: true),
 )
@@ -35,6 +35,10 @@ What it covers:
 
 - **Loading:** `read-csv` detects int, float, bool, date, datetime and text columns, with
   missing values as `none`. `from-cols` and `from-rows` build frames from Typst values.
+- **Formulas:** `filter` and `mutate` take Typst code over column names, such as
+  `bb.mutate(t, total: "price * qty")` or ``bb.filter(t, `region == "North"`)``. When a
+  value a formula uses is missing, `mutate` gives `none` and `filter` leaves the row out.
+  Formulas run about twice as fast as functions.
 - **Transforming:** `select`, `drop`, `rename`, `filter`, `mutate`, `sort`, `head`, `tail`,
   `group-by` with 13 aggregations, `pivot`, `unpivot` and `join` (inner, left, full, semi,
   anti). Every verb works directly or as a step in `pipe`; `concat(a, b, …)` stacks frames.

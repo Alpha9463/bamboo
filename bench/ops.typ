@@ -9,7 +9,9 @@
 #let out = {
   if op in ("load", "load-typst") { t }
   else if op == "filter" { bb.filter(t, r => r.price != none and r.price > 250) }
+  else if op == "filter-formula" { bb.filter(t, "price > 250") }
   else if op == "mutate" { bb.mutate(t, total: r => if r.price == none { none } else { r.price * r.qty }) }
+  else if op == "mutate-formula" { bb.mutate(t, total: "price * qty") }
   else if op == "sort" { bb.sort(t, "region", "price", desc: true) }
   else if op == "group-small" { bb.group-by(t, "region", "city", total: bb.sum("price"), avg: bb.mean("score"), n: bb.count()) }
   else if op == "group-large" { bb.group-by(t, "note", n: bb.count(), total: bb.sum("price")) }

@@ -1,5 +1,6 @@
 #import "frame.typ": fail, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, key-ids, all-missing, unify-dates, label-of, type-name, check-times, numeric, sortable, no-named, expect-unique
 #import "agg.typ": is-agg
+#import "formula.typ": is-formula, eval-formula
 
 // Makes a verb usable both ways: `verb(t, ..args)` applies it now;
 // `verb(..args)` without a frame returns a step for `pipe`.
@@ -7,9 +8,9 @@
   let pos = args.pos()
   if pos.len() > 0 and is-frame(pos.first()) { impl(..args) }
   // a step's first argument is a column name, function or count; anything else is a misplaced frame
-  else if pos.len() > 0 and type(pos.first()) not in (str, function) and not (type(pos.first()) == int and name in ("head", "tail")) {
+  else if pos.len() > 0 and type(pos.first()) not in (str, function) and not (name == "filter" and is-formula(pos.first())) and not (type(pos.first()) == int and name in ("head", "tail")) {
     if type(pos.first()) != dictionary {
-      let step = if name in ("head", "tail") { "a row count" } else { "a column name or function" }
+      let step = if name in ("head", "tail") { "a row count" } else if name == "filter" { "a formula or function" } else { "a column name or function" }
       fail(name, "expected a frame (or, for a pipe step, " + step + "), found " + type-name(pos.first()))
     }
     expect-frame(name, pos.first())
@@ -64,36 +65,51 @@
   )
 })
 
-/// Keeps the rows for which `pred(row)` is true; `row` is a dictionary of the row's values.
+/// Keeps the rows for which a condition is true: a formula such as `"units > 10"`, or a
+/// function `r => r.units > 10` of the row's values as a dictionary. A row where the formula
+/// uses a missing value is left out.
 #let filter = verb("filter", (t, ..args) => {
   no-named("filter", args)
   let pred = args.pos().at(0, default: none)
-  if type(pred) != function or args.pos().len() != 1 { fail("filter", "expected one function, e.g. r => r.x > 0") }
+  if args.pos().len() != 1 or not (type(pred) == function or is-formula(pred)) {
+    fail("filter", "expected one formula or function, e.g. \"x > 0\" or r => r.x > 0")
+  }
   let keep = ()
-  for (i, r) in rows(t).enumerate() {
-    let ok = pred(r)
-    if type(ok) != bool { fail("filter", "the function must return true or false, but returned " + type-name(ok)) }
-    if ok { keep.push(i) }
+  if type(pred) == function {
+    for (i, r) in rows(t).enumerate() {
+      let ok = pred(r)
+      if type(ok) != bool { fail("filter", "the function must return true or false, but returned " + type-name(ok) + " for row " + str(i + 1)) }
+      if ok { keep.push(i) }
+    }
+  } else {
+    // a row with a missing input gives false: none here means the formula itself gave none
+    for (i, ok) in eval-formula("filter", t, pred, missing: false).enumerate() {
+      if ok == true { keep.push(i) }
+      else if ok != false {
+        fail("filter", "the formula must return true or false, but returned " + type-name(ok) + " for row " + str(i + 1))
+      }
+    }
   }
   take(t, keep)
 })
 
-/// Adds or replaces columns, written `name: row => value` (or `name: array` of values).
-/// Every function sees the original row, so a new column can't use another one made in the same call.
+/// Adds or replaces columns, written `name: formula` (e.g. `total: "price * qty"`),
+/// `name: row => value`, or `name: array` of values. Every column is computed from the
+/// original frame, so a new column can't use another one made in the same call.
 #let mutate = verb("mutate", (t, ..cols) => {
-  if cols.pos().len() > 0 { fail("mutate", "write new columns as name: row => value") }
+  if cols.pos().len() > 0 { fail("mutate", "write new columns as name: formula, e.g. total: \"price * qty\"") }
   let all = if cols.named().values().any(f => type(f) == function) { rows(t) } else { () }
   let added = (:)
   for (name, f) in cols.named() {
     added.insert(name, if type(f) == function { all.map(f) }
+      else if is-formula(f) { eval-formula("mutate", t, f) }
       else if type(f) == array and f.len() == t.n { f }
-      else { fail("mutate", "column " + repr(name) + " must be a function or an array of " + str(t.n) + " values") })
+      else { fail("mutate", "column " + repr(name) + " must be a formula, a function or an array of " + str(t.n) + " values") })
   }
   // only new and replaced columns are typed again; the rest keep their types
   let new = build("mutate", added, t.n)
   make(t.schema + new.schema, t.cols + new.cols, t.n)
 })
-
 
 /// Sorts rows by one or more columns, ascending or with `desc: true` descending; give one
 /// direction per key to mix them, e.g. `sort(t, "region", "units", desc: (false, true))`.
