@@ -15,7 +15,7 @@ web editor; everything else is plain Typst.
 ## Usage
 
 ```typ
-#import "@preview/bamboo:0.1.0" as bb
+#import "@preview/bamboo:0.2.0" as bb
 
 #let sales = bb.read-csv(path("sales.csv"))
 
@@ -68,7 +68,7 @@ The [manual](docs/manual.pdf) documents every function with examples (on GitHub,
 
 ## Development
 
-See [CONTRIBUTING.md](https://github.com/Alpha9463/bamboo/blob/v0.1.0/CONTRIBUTING.md) for setup, the test workflow, and commit and branch rules.
+See [CONTRIBUTING.md](https://github.com/Alpha9463/bamboo/blob/v0.2.0/CONTRIBUTING.md) for setup, the test workflow, and commit and branch rules.
 
 ## License
 
