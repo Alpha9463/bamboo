@@ -60,3 +60,56 @@
 #let al = bb.table(bb.from-cols((s: ("a",), n: (1,), f: (1.5,))))
 #assert.eq(al.align, (left, right, right))
 #assert.eq(bb.table(bb.from-cols((s: ("a",), n: (1,))), align: center).align, center)
+
+// number and percent formats
+#let nf(f, v) = f(v).text
+#assert.eq(nf(bb.number(digits: 2, thousands: ","), 1234567.891), "1,234,567.89")
+#assert.eq(nf(bb.number(thousands: ","), -1234567), "−1,234,567")
+#assert.eq(nf(bb.number(thousands: ","), 123), "123")
+#assert.eq(nf(bb.number(digits: 1, thousands: ".", decimal: ","), 1234.56), "1.234,6")
+#assert.eq(nf(bb.number(thousands: " "), 1000.5), "1 000.5")
+#assert.eq(nf(bb.number(digits: 0, thousands: ","), 999.6), "1,000")
+#assert.eq(nf(bb.number(thousands: ","), float.inf), "∞")
+#assert.eq(nf(bb.number(), none), "–")
+#assert.eq(nf(bb.number(digits: 2, prefix: "$", suffix: " USD"), 5), "$5.00 USD")
+#assert.eq(bb.number(prefix: [*x*])(5), [#""#([*x*])#"5"#""])
+#assert.eq(nf(bb.percent(), 0.256), "26%")
+#assert.eq(nf(bb.percent(digits: 1), 0.256), "25.6%")
+#assert.eq(nf(bb.percent(digits: 1, decimal: ","), -0.5), "−50,0%")
+#assert(catch(() => bb.number(digits: -1)).contains("digits must be"))
+#assert(catch(() => bb.number()("x")).contains("expected a number"))
+#assert(catch(() => bb.percent(decimal: 1)).contains("decimal must be text"))
+
+// totals, group and highlight
+#let rep-t = bb.from-cols((region: ("N", "N", "S"), units: (10, 20, 30), price: (1.5, 2.5, none)))
+#let tt1 = bb.table(rep-t, totals: (units: bb.sum("units"), price: bb.mean("price")))
+#assert(repr(tt1).contains("[Total]") and repr(tt1).contains("[60]") and repr(tt1).contains("[2]"), message: repr(tt1))
+#assert.eq(tt1.children.len(), 1 + 3 * 3 + 1 + 3) // header, rows, hline, totals
+#assert(repr(bb.table(rep-t, totals: (region: [Gesamt], units: bb.sum("units")))).contains("[Gesamt]"))
+#assert(repr(bb.table(rep-t, totals: (units: bb.count()), format: (units: bb.number(digits: 1)))).contains("3.0"))
+#let tg = bb.table(rep-t, group: "region")
+#assert.eq(tg.columns, (auto, auto))
+#assert.eq(tg.children.len(), 1 + 2 + 3 * 2) // header, two group rows, rows
+#let th = bb.table(rep-t, highlight: (units: v => if v > 15 { red }))
+#assert.eq(th.children.filter(c => c.func() == table.cell and c.has("fill") and c.fill == red).len(), 2)
+#tt1
+#tg
+#th
+#assert(catch(() => bb.table(rep-t, totals: (units: 5))).contains("must be an aggregation"))
+#assert(catch(() => bb.table(rep-t, totals: (units: bb.mean("region")))).contains("needs a column of type"))
+#assert(catch(() => bb.table(rep-t, totals: ("units",))).contains("totals must be a dictionary"))
+#assert(catch(() => bb.table(rep-t, group: "region", totals: (region: bb.count()))).contains("isn't shown"))
+#assert(catch(() => bb.table(rep-t, group: "nope")).contains("no column named"))
+#assert(catch(() => bb.table(bb.select(rep-t, "units"), group: "units")).contains("needs another column"))
+#assert(catch(() => bb.table(rep-t, highlight: (units: red))).contains("must be a function"))
+// review fixes
+#assert.eq(nf(bb.number(digits: 0, thousands: ","), 9007199254740993), "9,007,199,254,740,993")
+#assert.eq(nf(bb.number(digits: 2), 7), "7.00")
+#assert(catch(() => bb.percent(digits: none)).contains("digits must be a non-negative integer"))
+#assert(catch(() => bb.table(rep-t, highlight: (units: v => v > 2))).contains("must return a fill"))
+#assert(catch(() => bb.table(rep-t, group: "region", totals: (region: [x]))).contains("isn't shown"))
+#assert(catch(() => bb.table(rep-t, group: "region", highlight: (region: v => red))).contains("can't be highlighted"))
+#assert.eq(nf(bb.number(digits: 2, prefix: "$"), -5), "−$5.00")
+#assert.eq(bb.number(prefix: [*x*])(-5), [#"−"#([*x*])#"5"#""])
+#bb.table(bb.from-cols((year: (1, 1, 2), x: (1, 2, 4))), group: "year", format: (year: v => v + 1))
+#assert(repr(bb.table(bb.from-cols((x: (1, 2, 4))), digits: 2, totals: (x: bb.mean("x")))).contains("[2.33]"))

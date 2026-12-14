@@ -95,3 +95,15 @@
 #assert.eq(bb.col(bb.pipe(mx, bb.sort("g", "i", desc: (false, true))), "i"), (4, 3, 1, 2, 0, 5))
 #assert(catch(() => bb.sort(mx, "g", "v", desc: (true,))).contains("bamboo.sort: desc must be true, false or one of them per key"))
 #assert(catch(() => bb.sort(mx, "g", desc: "yes")).contains("desc must be"))
+
+// head and tail per group, keeping row order
+#let hg = bb.from-cols((g: ("a", "b", "a", "a", "b", none), x: (1, 2, 3, 4, 5, 6)))
+#assert.eq(bb.col(bb.head(hg, 2, by: "g"), "x"), (1, 2, 3, 5, 6))
+#assert.eq(bb.col(bb.tail(hg, 1, by: "g"), "x"), (4, 5, 6))
+#assert.eq(bb.col(bb.head(hg, 0, by: "g"), "x"), ())
+#assert.eq(bb.col(bb.head(hg, 9, by: ("g", "x")), "x"), (1, 2, 3, 4, 5, 6))
+#assert.eq(bb.col(bb.head(hg, 2, by: ()), "x"), (1, 2))
+#assert.eq(bb.pipe(hg, bb.sort("x", desc: true), bb.head(1, by: "g")), bb.head(bb.sort(hg, "x", desc: true), 1, by: "g"))
+#assert.eq(bb.col(bb.pipe(hg, bb.sort("x", desc: true), bb.head(1, by: "g")), "x"), (6, 5, 4))
+#assert(catch(() => bb.head(hg, 2, by: "nope")).contains("no column named \"nope\""))
+#assert(catch(() => bb.tail(hg, 2, by: 3)).contains("by must name"))

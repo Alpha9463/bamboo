@@ -42,7 +42,7 @@ What it covers:
   value a formula uses is missing, `mutate` gives `none` and `filter` leaves the row out.
   Formulas run about twice as fast as functions.
 - **Transforming:** `select`, `drop`, `rename`, `filter`, `mutate`, `sort`, `head`, `tail`,
-  `group-by` with 13 aggregations, `pivot`, `unpivot` and `join` (inner, left, full, semi,
+  `group-by` with 13 aggregations, `pivot` (with totals and shares), `unpivot` and `join` (inner, left, full, semi,
   anti; keys may have different names). Every verb works directly or as a step in `pipe`;
   `concat(a, b, …)` stacks frames.
 - **Column operations:** `mutate` takes running totals, previous and next values, differences,
@@ -54,8 +54,9 @@ What it covers:
   pivoting follow that order (and `value-counts` within equal counts); `cut` bins get one automatically.
 - **Statistics:** `describe`, `corr`, `cov` and `ols` (least squares with standard errors,
   p-values and R²).
-- **Output:** `table` renders a frame (`digits: 2` for fixed decimals); `col`, `hist` and `box-stats` feed
-  [Lilaq](https://typst.app/universe/package/lilaq) plots.
+- **Output:** `table` renders a frame, with number formats (`number(thousands: ",")`,
+  `percent()`), a totals row, group headings and highlighted cells; `col`, `hist` and
+  `box-stats` feed [Lilaq](https://typst.app/universe/package/lilaq) plots.
 
 Every operation takes time roughly proportional to the number of rows. At 100,000 rows, loading
 takes under a second, most operations 0.2 to 0.8 seconds, and `corr` of five columns

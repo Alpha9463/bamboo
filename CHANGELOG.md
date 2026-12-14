@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `read-csv` options: `trim` (whitespace around values and names), `thousands` (a digit-group separator such as `","`), `decimal` (e.g. `","` for `"1.234,5"`) and `date-format` (e.g. `"[day]/[month]/[year]"`), in both engines.
 - `cov` gives sample covariances, laid out as `corr`.
 - `ols` reports two-sided p-values in its summary.
+- `table` takes `totals` (a bold row of aggregations), `group` (heading rows wherever a column's value changes) and `highlight` (cell fills by value); `number` and `percent` format numbers with decimals, thousands separators, prefixes and suffixes.
+- `pivot` takes `totals: true` (a Total column and row, aggregated over the original rows) and `normalize` (`"all"`, `"rows"` or `"columns"`) for shares.
+- `head` and `tail` take `by:` to keep the first or last rows of each group.
 
 ### Changed
 

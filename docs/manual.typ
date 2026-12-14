@@ -244,7 +244,11 @@ resolved inside the package. The examples in this manual use a small file of mon
   (also when descending); equal rows keep their order. A column with `levels` sorts in their
   order.
 ]
-#fn("head(t, n)  tail(t, n)")[The first or last `n` rows (default 5).]
+#fn("head(t, n, by: none)  tail(t, n, by: none)")[
+  The first or last `n` rows (default 5). With `by:` (a column or an array of columns), the
+  first or last `n` rows of each group, in their original order: after sorting,
+  `bb.head(t, 3, by: "region")` keeps each region's top three.
+]
 
 #example(```
 #bb.table(bb.pipe(sales,
@@ -360,20 +364,37 @@ $infinity$ and $-infinity$) is missing:
 
 = Reshaping and joining
 
-#fn("pivot(t, ..index, columns: none, value: none, fill: none)")[
+#fn("pivot(t, ..index, columns: none, value: none, fill: none, totals: false,\n  normalize: none)")[
   Spreads long data into a wide table: one row per combination of the `index` columns, one
   new column per distinct value of `columns` (named after the value), each cell the `value`
   aggregation over the matching rows. Combinations without rows get `fill`, which must have
   the same type as the values (integers and floats may mix). New columns are named after
   the values: text as is, numbers through `str` (so `1.0` gives `1`, and `-1` keeps an
   ASCII minus), dates as `2025-03-01`, content by its text.
+  - `totals: true` adds a `Total` column and a `Total` row, each the `value` aggregation over
+    all the matching rows (so a mean's total is the mean of those rows, not of the cells).
+    The row's label goes in the first index column, which must hold text; with no index
+    columns there is only the Total column.
+  - `normalize`: `"all"`, `"rows"` or `"columns"` divides each cell by the sum of all cells,
+    of its row or of its column (totals left out of the sums), turning counts into shares.
+    It is meant for `sum` and `count` values. With totals, the totals are divided the same
+    way, so the totals that would all be 1 are kept too (pandas drops them).
+  - The Total row sorts like any other value unless the first index column has levels; then
+    it sorts last (first when descending).
 ]
 
 #example(```
 #let quarter(d) = "Q" + str(calc.div-euclid(d.month() - 1, 3) + 1)
 #let by-quarter = bb.mutate(sales, quarter: r => quarter(r.date))
 #bb.table(bb.pivot(by-quarter, "region",
-  columns: "quarter", value: bb.sum("units"), fill: 0))
+  columns: "quarter", value: bb.sum("units"), fill: 0, totals: true))
+```)
+
+#example(```
+#let shares = bb.pivot(sales, "region", columns: "product",
+  value: bb.count(), normalize: "rows")
+#let pct = bb.percent()
+#bb.table(shares, format: (Cocoa: pct, Coffee: pct, Tea: pct))
 ```)
 
 #fn("unpivot(t, ..cols, names-to: \"name\", values-to: \"value\")")[
@@ -473,7 +494,7 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 The plots use #link("https://typst.app/universe/package/lilaq")[Lilaq], imported with
 `#import "@preview/lilaq:0.6.0" as lq`.
 
-#fn("table(t, format: (:), digits: none, max-rows: 50, ..args)")[
+#fn("table(t, format: (:), digits: none, max-rows: 50, totals: none, group: none,\n  highlight: (:), ..args)")[
   Renders a frame with Typst's `table()`; the header repeats on every page.
   - `format`: per-column functions from value to content, e.g. `(price: v => [\$#v])`. They
     also receive `none` for missing values.
@@ -483,9 +504,43 @@ The plots use #link("https://typst.app/universe/package/lilaq")[Lilaq], imported
   - Number columns are right-aligned unless you pass `align`. Wide frames such as
     `describe` output fit better in smaller text: `#set text(size: 8pt)` before the table.
   - `max-rows`: rows shown before a "… more rows" line (`none` shows all).
+  - `totals`: a bold last row, written `column: aggregation` over all rows (not only those
+    shown), e.g. `(units: bb.sum("units"))`, formatted like the column (so with `digits: 2` a
+    count in a float column shows as `3.00`). The first column says
+    "Total", or the text you give it: `(region: [Gesamt], units: bb.sum("units"))`.
+  - `group`: a column whose values become full-width heading rows wherever they change, and
+    which is then left out of the columns. Sort by it first.
+  - `highlight`: per-column functions from a present value to a cell fill (or `none`), e.g.
+    `(units: v => if v > 100 { green.lighten(70%) })`.
   - Named arguments such as `columns`, `align` and `stroke` go to `table()`; style it further
     with `show` and `set` rules as usual.
 ]
+
+#fn("number(digits: none, thousands: none, decimal: \".\", prefix: \"\", suffix: \"\")")[
+  A function for `format`: shows numbers with `digits` decimals (default: as Typst shows
+  them), digits grouped by `thousands` (e.g. `","`), `decimal` for the point, and a `prefix`
+  and `suffix`: `bb.number(digits: 2, thousands: ",", prefix: "$")` shows `$1,234.50`, and
+  `−$5.00` for −5 (the sign goes before the prefix).
+]
+#fn("percent(digits: 0, thousands: none, decimal: \".\")")[
+  A function for `format` that shows fractions as percentages: `0.256` as `26%`, or `25.6%`
+  with `digits: 1`. Unlike for `number`, `digits` can't be `none`.
+]
+
+#example(```
+#let report = bb.pipe(sales,
+  bb.mutate(revenue: "units * price"),
+  bb.group-by("region", "product",
+    units: bb.sum("units"), revenue: bb.sum("revenue")),
+)
+#bb.table(report,
+  group: "region",
+  format: (revenue: bb.number(digits: 2, thousands: ",", prefix: "$")),
+  highlight: (units: v => if v > 300 { green.lighten(70%) }),
+  totals: (product: [All regions],
+    units: bb.sum("units"), revenue: bb.sum("revenue")),
+)
+```)
 
 Plot columns with `bb.col` (see Inspecting frames), passing `missing: float.nan` when they
 have gaps.

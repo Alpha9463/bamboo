@@ -271,16 +271,35 @@
   n
 }
 
-/// The first `n` rows (default 5).
-#let head = verb("head", (t, ..n) => {
+// The rows `pick(group rows, n)` keeps from each group of the `by` columns, in their
+// original order.
+#let pick-per-group(fn, t, by, n, pick) = {
+  let by = if type(by) == str { (by,) } else if type(by) == array { by }
+    else { fail(fn, "by must name the column(s) to group by, e.g. by: \"region\"") }
+  expect-columns(fn, t, by)
+  expect-unique(fn, by, what: "a by column")
+  if by.len() == 0 { return take(t, pick(range(t.n), n)) }
+  let keep = ()
+  for m in groups-of(t, by) { keep += pick(m, n) }
+  take(t, keep.sorted())
+}
+
+#let first-n(rows, n) = rows.slice(0, calc.min(n, rows.len()))
+#let last-n(rows, n) = rows.slice(calc.max(0, rows.len() - n))
+
+/// The first `n` rows (default 5); with `by:`, of each group, e.g. after sorting,
+/// `head(t, 3, by: "region")` keeps the top three of each region. Rows keep their order.
+#let head = verb("head", (t, ..n, by: none) => {
   no-named("head", n)
-  take(t, range(calc.min(count-arg("head", n), t.n)))
+  let n = count-arg("head", n)
+  if by == none { take(t, range(calc.min(n, t.n))) } else { pick-per-group("head", t, by, n, first-n) }
 })
 
-/// The last `n` rows (default 5).
-#let tail = verb("tail", (t, ..n) => {
+/// The last `n` rows (default 5); with `by:`, of each group. Rows keep their order.
+#let tail = verb("tail", (t, ..n, by: none) => {
   no-named("tail", n)
-  take(t, range(calc.max(0, t.n - count-arg("tail", n)), t.n))
+  let n = count-arg("tail", n)
+  if by == none { take(t, range(calc.max(0, t.n - n), t.n)) } else { pick-per-group("tail", t, by, n, last-n) }
 })
 
 // group-by, reporting errors as `fn` (pivot uses it too).
@@ -332,7 +351,14 @@
 /// cell the `value` aggregation over the matching rows. Combinations with no rows get
 /// `fill`, which must have the same type as the values (numbers may mix).
 /// e.g. `pivot(t, "region", columns: "year", value: sum("sales"), fill: 0)`.
-#let pivot = verb("pivot", (t, ..index, columns: none, value: none, fill: none) => {
+/// - totals: adds a "Total" column and a "Total" row (labelled in the first index column,
+///   which must hold text; with no index columns, only the Total column), each the `value`
+///   aggregation over all the matching rows. With levels on the first index column, the
+///   Total row sorts last (first when descending); otherwise it sorts like any value.
+/// - normalize: "all", "rows" or "columns" divides every cell by the sum of all cells, of
+///   its row or of its column (totals left out of the sums), giving shares. It is meant
+///   for `sum` and `count` values.
+#let pivot = verb("pivot", (t, ..index, columns: none, value: none, fill: none, totals: false, normalize: none) => {
   no-named("pivot", index)
   let index = index.pos()
   if type(columns) != str { fail("pivot", "columns must name the column whose values become new columns, e.g. columns: \"year\"") }
@@ -341,6 +367,17 @@
   if columns in index { fail("pivot", repr(columns) + " can't be both an index column and the columns column") }
   expect-unique("pivot", index, what: "an index column")
   if none in t.cols.at(columns) { fail("pivot", "column " + repr(columns) + " has missing values; filter or replace them first") }
+  if type(totals) != bool { fail("pivot", "totals must be true or false") }
+  if normalize not in (none, "all", "rows", "columns") { fail("pivot", "normalize must be none, \"all\", \"rows\" or \"columns\", found " + repr(normalize)) }
+  if totals and index.len() > 0 {
+    let first = index.first()
+    if t.schema.at(first) != str and not all-missing(t.cols.at(first)) {
+      fail("pivot", "the totals row is labelled \"Total\" in the first index column, so " + repr(first) + " must hold text; convert it first, e.g. mutate(" + first + ": \"str(" + first + ")\")")
+    }
+    if "Total" in t.cols.at(first) or "Total" in t.levels.at(first, default: ()) {
+      fail("pivot", "the index column " + repr(first) + " already has a value or level \"Total\"")
+    }
+  }
   // the values' column while grouping, named so errors read well and it can't clash
   let vname = "value"
   while vname in index or vname == columns { vname += "_" }
@@ -380,11 +417,60 @@
   if fill != none and not all-missing(gv) and type(fill) != vty and not (type(fill) in numeric and vty in numeric) {
     fail("pivot", "fill has type " + type-name(fill) + ", but the values have type " + repr(vty))
   }
+  let nv = labels.len() // value columns, before any totals
+  if totals {
+    if "Total" in seen { fail("pivot", "a column would be named \"Total\" twice; rename the column or value first") }
+    // each total is the aggregation over the original rows, not a sum of cells
+    let agg-by(keys) = {
+      let r = group-impl("pivot", t, keys, ((vname): value))
+      let ks = keys.map(k => r.cols.at(k))
+      let out = (:)
+      for (i, v) in r.cols.at(vname).enumerate() { out.insert(key-of(ks.map(c => c.at(i))), v) }
+      out
+    }
+    let by-row = agg-by(index)
+    let rt = ()
+    if index.len() == 0 { rt = (by-row.at(key-of(())),) * n }
+    else { for kv in array.zip(..index-out) { rt.push(by-row.at(key-of(kv))) } }
+    cells.push(rt)
+    labels.push("Total")
+    if n > 0 and index.len() > 0 {
+      let by-col = agg-by((columns,))
+      for (j, id) in ids.enumerate() { cells.at(j).push(by-col.at(id)) }
+      cells.last().push(agg-by(()).values().first())
+      index-out.first().push("Total")
+      for j in range(1, index.len()) { index-out.at(j).push(none) }
+    }
+  }
+  let nr = n // rows, before the totals row
+  if normalize != none {
+    if vty not in numeric and not all-missing(gv) { fail("pivot", "normalize needs number values, but they have type " + repr(vty)) }
+    // loops, not closures over the cells (a closure call hashes what it captures)
+    let rows = cells.at(0, default: ()).len()
+    // float sums: shares are floats, and int sums could overflow
+    let row-sum = (0.0,) * rows
+    for j in range(nv) { for (i, v) in cells.at(j).enumerate() { if v != none { row-sum.at(i) += float(v) } } }
+    let col-sum = ()
+    for c in cells { let s = 0.0; for v in c.slice(0, nr) { if v != none { s += float(v) } }; col-sum.push(s) }
+    let all = col-sum.slice(0, nv).sum(default: 0.0)
+    for j in range(cells.len()) {
+      let out = ()
+      for (i, v) in cells.at(j).enumerate() {
+        let d = if normalize == "all" { all } else if normalize == "rows" { row-sum.at(i) } else { col-sum.at(j) }
+        let r = if v == none or d == 0 { none } else { v / d }
+        out.push(if r != r { none } else { r }) // ∞ / ∞ has no value
+      }
+      cells.at(j) = out
+    }
+  }
   let out = index.zip(index-out).to-dict() + labels.zip(cells).to-dict()
-  let result = build("pivot", out, n)
+  let result = build("pivot", out, cells.at(0, default: index-out.at(0, default: ())).len())
   for k in index { result.schema.insert(k, t.schema.at(k)) }
+  if totals and index.len() > 0 { result.schema.insert(index.first(), str) }
   for k in index { if k in t.levels { result.levels.insert(k, t.levels.at(k)) } }
-  for l in labels { if all-missing(result.cols.at(l)) { result.schema.insert(l, g.schema.at(vname)) } }
+  // the totals row sorts last (ascending) in an index with levels too
+  if totals and index.len() > 0 and index.first() in result.levels { result.levels.at(index.first()).push("Total") }
+  for l in labels { if all-missing(result.cols.at(l)) { result.schema.insert(l, if normalize != none { float } else { g.schema.at(vname) }) } }
   result
 })
 

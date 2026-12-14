@@ -6,5 +6,5 @@
 #import "window.typ": cumsum, lag, lead, diff, pct-change, rank, rolling, fill-forward, fill-backward, cut
 #import "formula.typ": expr
 #import "agg.typ": count, sum, mean, median, quantile, var, sd, min, max, n-unique, first, last, agg
-#import "output.typ": table
+#import "output.typ": table, number, percent
 #import "stats.typ": describe, corr, cov, ols, hist, box-stats
