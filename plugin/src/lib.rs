@@ -17,8 +17,10 @@
 //! - `trim`: fields and header names lose surrounding Unicode whitespace
 //!   (`str::trim`, which Typst's `str.trim()` also uses) before anything else.
 //! - `thousands`: a separator that may group the integer part of an int or float in
-//!   threes (`^([+-]?[0-9]{1,3}(S[0-9]{3})+)([.eE].*)?$`); a matching value loses its
-//!   separators before the number rules apply.
+//!   threes (`^([+-]?[0-9]{1,3}(S[0-9]{3})+)([DeE].*)?$`, `D` the decimal separator); a
+//!   matching value loses its separators before the number rules apply.
+//! - `decimal`: the decimal separator (default `.`). When it isn't `.`, it becomes `.`
+//!   before the number rules apply, and a value that has a `.` of its own is no number.
 //! - `date-format`: Typst-style components `[year]` (4 digits), `[month]`, `[day]`,
 //!   `[hour]`, `[minute]`, `[second]` (1 or 2 digits, or exactly 2 before another
 //!   component or a digit) and literal text. A value it matches (and that is a real
@@ -157,7 +159,7 @@ fn parse_datetime(s: &[u8]) -> Option<i64> {
 
 /// `s` without its thousands separators, when they group the integer part in threes;
 /// otherwise `s` as it is (and a separator left in it fails the number rules).
-fn strip_thousands(s: &str, sep: char) -> Cow<'_, str> {
+fn strip_thousands(s: &str, sep: char, decimal: char) -> Cow<'_, str> {
     if !s.contains(sep) {
         return Cow::Borrowed(s);
     }
@@ -175,7 +177,7 @@ fn strip_thousands(s: &str, sep: char) -> Cow<'_, str> {
         out.push_str(&r[..3]);
         rest = &r[3..];
     }
-    if out.len() == sign + lead || !(rest.is_empty() || rest.starts_with(['.', 'e', 'E'])) {
+    if out.len() == sign + lead || !(rest.is_empty() || rest.starts_with([decimal, 'e', 'E'])) {
         return Cow::Borrowed(s);
     }
     out.push_str(rest);
@@ -306,25 +308,37 @@ fn parse_formatted(f: &DateFormat, s: &str) -> Option<i64> {
     })
 }
 
+/// `s` as the number rules read it: without thousands separators, and with the decimal
+/// separator as a point (a point of its own then makes it no number).
+fn number_text<'a>(s: &'a str, o: &Rules) -> Option<Cow<'a, str>> {
+    let s = match o.thousands {
+        Some(sep) => strip_thousands(s, sep, o.decimal),
+        None => Cow::Borrowed(s),
+    };
+    if o.decimal == '.' {
+        return Some(s);
+    }
+    if s.contains('.') {
+        return None;
+    }
+    Some(Cow::Owned(s.replace(o.decimal, ".")))
+}
+
 /// Dates and datetimes travel as day/second offsets from the epoch; Typst rebuilds them.
 /// Floats out of range become ±infinity or 0.0, as Typst's `float()` does.
 fn parse_as(s: &str, kind: Kind, o: &Rules) -> Option<Value> {
-    let num = |s| match o.thousands {
-        Some(sep) => strip_thousands(s, sep),
-        None => Cow::Borrowed(s),
-    };
     // only dates and datetimes try the format
     let fmt = || o.date_format.as_ref().and_then(|f| Some((f, parse_formatted(f, s)?)));
     Some(match kind {
         Kind::Int => {
-            let s = num(s);
+            let s = number_text(s, o)?;
             if !looks_int(&s) {
                 return None;
             }
             Value::Integer(s.parse::<i64>().ok()?.into())
         }
         Kind::Float => {
-            let s = num(s);
+            let s = number_text(s, o)?;
             if !looks_numeric(&s) {
                 return None;
             }
@@ -364,10 +378,31 @@ fn infer(values: &[Option<&str>], o: &Rules) -> Kind {
 }
 
 /// The options that change how values are read.
-#[derive(Default)]
 struct Rules {
     thousands: Option<char>,
+    decimal: char,
     date_format: Option<DateFormat>,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Rules {
+            thousands: None,
+            decimal: '.',
+            date_format: None,
+        }
+    }
+}
+
+/// A one-character option, if it is one that numbers can't be confused with.
+fn separator(name: &str, v: Value) -> Result<char, String> {
+    let bad = || format!("{name} must be a single character other than a digit, a sign or e");
+    let t = v.into_text().map_err(|_| bad())?;
+    let mut cs = t.chars();
+    match (cs.next(), cs.next()) {
+        (Some(c), None) if !(c.is_ascii_digit() || matches!(c, '+' | '-' | 'e' | 'E')) => Ok(c),
+        _ => Err(bad()),
+    }
 }
 
 struct Opts {
@@ -426,20 +461,17 @@ fn read_opts(bytes: &[u8]) -> Result<Opts, String> {
             (Some("trim"), Value::Bool(b)) => opts.trim = b,
             (Some("trim"), _) => return Err("trim must be true or false".into()),
             (Some("thousands"), Value::Null) => opts.rules.thousands = None,
-            (Some("thousands"), Value::Text(t)) if t.chars().count() == 1 => {
-                let c = t.chars().next().unwrap_or(',');
-                if c.is_ascii_digit() || matches!(c, '.' | '+' | '-' | 'e' | 'E') {
-                    return Err("thousands must not be a digit, a sign, a point or e".into());
-                }
-                opts.rules.thousands = Some(c);
-            }
-            (Some("thousands"), _) => return Err("thousands must be a single character".into()),
+            (Some("thousands"), v) => opts.rules.thousands = Some(separator("thousands", v)?),
+            (Some("decimal"), v) => opts.rules.decimal = separator("decimal", v)?,
             (Some("date-format"), Value::Null) => opts.rules.date_format = None,
             (Some("date-format"), Value::Text(f)) => opts.rules.date_format = Some(parse_format(&f)?),
             (Some("date-format"), _) => return Err("date-format must be a string".into()),
             (Some(other), _) => return Err(format!("unknown option `{other}`")),
             (None, _) => return Err("option keys must be strings".into()),
         }
+    }
+    if opts.rules.thousands == Some(opts.rules.decimal) {
+        return Err("thousands and decimal must differ".into());
     }
     Ok(opts)
 }
@@ -473,7 +505,7 @@ fn write_value(buf: &mut Vec<u8>, value: &Value) -> Result<(), String> {
 ///
 /// Options (CBOR dict, all optional): `delimiter`, `na` (tokens meaning missing),
 /// `types` (column name -> "int" | "float" | "bool" | "date" | "datetime" | "str"),
-/// `trim`, `thousands` and `date-format` (see the module docs).
+/// `trim`, `thousands`, `decimal` and `date-format` (see the module docs).
 /// Returns CBOR `{names: [str], cols: [[value]], types: [str]}` with `null` for missing values.
 pub fn parse_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
     let opts = read_opts(opts)?;
@@ -683,20 +715,23 @@ mod tests {
     /// an alphabet with the separator, digits and the other number characters.
     #[test]
     fn thousands_rule_matches_the_typst_regex() {
-        let re = regex::Regex::new(r"^([+-]?[0-9]{1,3}(?:,[0-9]{3})+)([.eE].*)?$").unwrap();
-        let alphabet = ['1', '0', ',', '.', 'e', '-', 'a'];
-        let mut words = vec![String::new()];
-        for _ in 0..7 {
-            words = words
-                .iter()
-                .flat_map(|w| alphabet.iter().map(move |c| format!("{w}{c}")))
-                .collect();
-            for w in &words {
-                let want = match re.captures(w) {
-                    Some(c) => format!("{}{}", c[1].replace(',', ""), c.get(2).map_or("", |m| m.as_str())),
-                    None => w.clone(),
-                };
-                assert_eq!(strip_thousands(w, ','), want, "{w:?}");
+        for (sep, dec) in [(',', '.'), ('.', ',')] {
+            let pattern = format!(r"^([+-]?[0-9]{{1,3}}(?:\{sep}[0-9]{{3}})+)((?:\{dec}|[eE]).*)?$");
+            let re = regex::Regex::new(&pattern).unwrap();
+            let alphabet = ['1', '0', ',', '.', 'e', '-', 'a'];
+            let mut words = vec![String::new()];
+            for _ in 0..7 {
+                words = words
+                    .iter()
+                    .flat_map(|w| alphabet.iter().map(move |c| format!("{w}{c}")))
+                    .collect();
+                for w in &words {
+                    let want = match re.captures(w) {
+                        Some(c) => format!("{}{}", c[1].replace(sep, ""), c.get(2).map_or("", |m| m.as_str())),
+                        None => w.clone(),
+                    };
+                    assert_eq!(strip_thousands(w, sep, dec), want, "{sep} {dec} {w:?}");
+                }
             }
         }
     }
@@ -754,9 +789,38 @@ mod tests {
         assert!(
             parse("a\n", opt("thousands", ".".into()))
                 .unwrap_err()
-                .contains("thousands")
+                .contains("must differ")
         );
         assert!(parse("a\n", opt("trim", "yes".into())).unwrap_err().contains("trim"));
+    }
+
+    #[test]
+    fn decimal_commas() {
+        let opts = Value::Map(vec![("thousands".into(), ".".into()), ("decimal".into(), ",".into())]);
+        let cols = parse("a;b;c;d\n1.234,5;1.234;2,0;1.5\n-0,25;7;3;x\n", {
+            let Value::Map(mut m) = opts.clone() else {
+                unreachable!()
+            };
+            m.push(("delimiter".into(), ";".into()));
+            Value::Map(m)
+        })
+        .unwrap();
+        assert_eq!(kinds(&cols), ["float", "int", "float", "str"]);
+        assert_eq!(cols[0].2, [Value::Float(1234.5), Value::Float(-0.25)]);
+        assert_eq!(cols[1].2[0], Value::Integer(1234.into()));
+        // a point of its own is no number when the decimal separator is a comma
+        let cols = parse("a\n\"1,5\"\n\"2.5\"\n", opt("decimal", ",".into())).unwrap();
+        assert_eq!(kinds(&cols), ["str"]);
+        assert!(parse("a\n", opts_both(",", ",")).unwrap_err().contains("must differ"));
+        assert!(
+            parse("a\n", opt("decimal", "1".into()))
+                .unwrap_err()
+                .contains("decimal must be")
+        );
+    }
+
+    fn opts_both(t: &str, d: &str) -> Value {
+        Value::Map(vec![("thousands".into(), t.into()), ("decimal".into(), d.into())])
     }
 
     #[test]

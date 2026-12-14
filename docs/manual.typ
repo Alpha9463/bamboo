@@ -127,7 +127,7 @@ resolved inside the package. The examples in this manual use a small file of mon
 
 = Loading and creating frames
 
-#fn("read-csv(source, schema: (:), na: (\"\", \"NA\"), delimiter: \",\", trim: false,\n  thousands: none, date-format: none, engine: \"plugin\")")[
+#fn("read-csv(source, schema: (:), na: (\"\", \"NA\"), delimiter: \",\", trim: false,\n  thousands: none, decimal: \".\", date-format: none, engine: \"plugin\")")[
   Reads CSV data with a header row and detects each column's type, trying in order: `int`,
   `float`, `bool` (`true`/`false` in lower, upper or title case), date (`2025-03-01`),
   date-time (`2025-03-01 14:30:00` or with a `T`), and finally `str`. A column holding both
@@ -139,7 +139,9 @@ resolved inside the package. The examples in this manual use a small file of mon
   - `delimiter`: one ASCII character, e.g. `";"` or `"\t"`.
   - `trim`: removes whitespace around every value and column name (before `na` is matched).
   - `thousands`: a separator grouping digits in threes, e.g. `","` reads `"1,234.5"` as
-    `1234.5`. A number grouped any other way stays text. (Decimal commas are not supported.)
+    `1234.5`. A number grouped any other way stays text.
+  - `decimal`: the decimal separator, e.g. `","` with `thousands: "."` reads `"1.234,5"` as
+    `1234.5`. With a decimal other than `"."`, a value such as `"2.5"` is text.
   - `date-format`: how dates are written, from `[year]` (4 digits), `[month]`, `[day]`,
     `[hour]`, `[minute]` and `[second]` (1 or 2 digits, or exactly 2 right before another
     component or a digit) and other text, e.g. `"[day]/[month]/[year]"` or

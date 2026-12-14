@@ -107,6 +107,21 @@
 #assert(catch(() => bb.read-csv(bytes("a\n"), date-format: "[year]-[month]-[day] [hour")).contains("a [ has no matching ]"))
 #assert(catch(() => bb.read-csv(bytes("a\n"), date-format: "[year]-[month]-[day] [second]")).contains("[second] needs [minute]"))
 #assert(catch(() => bb.read-csv(bytes("a\n"), date-format: 5)).contains("date-format must be a string"))
-#assert(catch(() => bb.read-csv(bytes("a\n"), thousands: ".")).contains("thousands must be a single character"))
+#assert(catch(() => bb.read-csv(bytes("a\n"), thousands: ".")).contains("thousands and decimal must differ"))
 #assert(catch(() => bb.read-csv(bytes("a\n"), thousands: ",,")).contains("thousands must be a single character"))
 #assert(catch(() => bb.read-csv(bytes("a\n"), trim: "yes")).contains("trim must be true or false"))
+
+// decimal commas, with or without a thousands separator
+#let eu = both("a;b;c;d\n1.234,5;1.234;2,0;1.5\n-0,25;7;3;x\n", delimiter: ";", thousands: ".", decimal: ",")
+#assert.eq(bb.schema(eu), (a: float, b: int, c: float, d: str))
+#assert.eq(bb.col(eu, "a"), (1234.5, -0.25))
+#assert.eq(bb.col(eu, "b"), (1234, 7))
+#assert.eq(bb.col(both("a\n\"1,5\"\n\"2,5e3\"\n", decimal: ","), "a"), (1.5, 2500.0))
+#assert.eq(bb.schema(both("a\n\"1,5\"\n2.5\n", decimal: ",")).a, str) // a point of its own is no number
+#assert.eq(bb.col(both("a\n1 234,5\n", delimiter: ";", thousands: " ", decimal: ","), "a"), (1234.5,))
+#assert.eq(bb.col(both("a\n1'234.5\n", thousands: "'"), "a"), (1234.5,))
+#assert.eq(bb.col(both("a\n1\u{66b}5\n", decimal: "\u{66b}"), "a"), (1.5,))
+#assert(catch(() => bb.read-csv(bytes("a\n"), thousands: ",", decimal: ",")).contains("thousands and decimal must differ"))
+#assert(catch(() => bb.read-csv(bytes("a\n"), decimal: "1")).contains("decimal must be a single character"))
+#assert(catch(() => bb.read-csv(bytes("a\n"), decimal: ",,")).contains("decimal must be a single character"))
+#assert(catch(() => bb.read-csv(bytes("a\n\"1,5\"\n"), decimal: ",", schema: (a: int))).contains("cannot read"))

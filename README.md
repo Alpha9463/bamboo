@@ -34,8 +34,9 @@ Use `path("...")` so the file is found in your project. Import the package as a 
 What it covers:
 
 - **Loading:** `read-csv` detects int, float, bool, date, datetime and text columns, with
-  missing values as `none`, and can trim spaces, read thousands separators (`"1,234"`) and
-  dates in other formats (`"[day]/[month]/[year]"`). `from-cols` and `from-rows` build frames from Typst values.
+  missing values as `none`, and can trim spaces, read thousands separators and decimal
+  commas (`"1.234,5"`) and dates in other formats (`"[day]/[month]/[year]"`). `from-cols`
+  and `from-rows` build frames from Typst values.
 - **Formulas:** `filter` and `mutate` take Typst code over column names, such as
   `bb.mutate(t, total: "price * qty")` or ``bb.filter(t, `region == "North"`)``. When a
   value a formula uses is missing, `mutate` gives `none` and `filter` leaves the row out.

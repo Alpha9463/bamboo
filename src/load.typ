@@ -85,21 +85,24 @@
   if fmt.time { datetime(..v) } else { datetime(year: v.year, month: v.month, day: v.day) }
 }
 
-// `s` without its thousands separators, when they group the integer part in threes
-// (the plugin's `strip_thousands`).
-#let strip-thousands(s, rules) = {
-  if rules.thousands == none or not s.contains(rules.thousands) { return s }
-  let m = s.match(rules.thousands-re)
-  if m == none { s } else { m.captures.at(0).replace(rules.thousands, "") + if m.captures.at(1) == none { "" } else { m.captures.at(1) } }
+// `s` as the number rules read it (the plugin's `number_text`): without thousands
+// separators, when they group the integer part in threes, and with the decimal separator
+// as a point (a point of its own then makes it no number: none).
+#let number-text(s, rules) = {
+  if rules.thousands != none and s.contains(rules.thousands) {
+    let m = s.match(rules.thousands-re)
+    if m != none { s = m.captures.at(0).replace(rules.thousands, "") + if m.captures.at(1) == none { "" } else { m.captures.at(1) } }
+  }
+  if rules.decimal == "." { s } else if s.contains(".") { none } else { s.replace(rules.decimal, ".") }
 }
 
 #let parse-as(s, kind, rules) = {
   if kind == "int" {
-    let s = strip-thousands(s, rules)
-    if s.match(int-re) != none { int(s) } else { no-match }
+    let s = number-text(s, rules)
+    if s != none and s.match(int-re) != none { int(s) } else { no-match }
   } else if kind == "float" {
-    let s = strip-thousands(s, rules)
-    if s.match(float-re) != none { float(s) } else { no-match }
+    let s = number-text(s, rules)
+    if s != none and s.match(float-re) != none { float(s) } else { no-match }
   } else if kind == "bool" {
     if s in ("true", "TRUE", "True") { true } else if s in ("false", "FALSE", "False") { false } else { no-match }
   } else if kind == "date" {
@@ -154,8 +157,8 @@
 #let epoch-time = datetime(year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0)
 
 // Plugin engine: dates arrive as day offsets and datetimes as second offsets from the epoch.
-#let parse-plugin(data, delimiter, na, forced, trim, thousands, date-format) = {
-  let opts = (delimiter: delimiter, na: na, types: forced, trim: trim, thousands: thousands, date-format: date-format)
+#let parse-plugin(data, delimiter, na, forced, trim, thousands, decimal, date-format) = {
+  let opts = (delimiter: delimiter, na: na, types: forced, trim: trim, thousands: thousands, decimal: decimal, date-format: date-format)
   let out = cbor(csv-plugin.read_csv(data, cbor.encode(opts)))
   out.cols = out.cols.zip(out.types).map(((c, kind)) => {
     if kind == "date" { c.map(v => if v == none { none } else { epoch-date + duration(days: v) }) }
@@ -175,6 +178,8 @@
 /// - trim: removes whitespace around every field and column name, before `na` is matched.
 /// - thousands: a separator grouping digits in threes, e.g. `","` reads `"1,234.5"` as
 ///   1234.5. A number grouped any other way stays text.
+/// - decimal: the decimal separator, e.g. `","` with `thousands: "."` reads `"1.234,5"`
+///   as 1234.5. With a decimal other than `"."`, a value such as `"2.5"` is text.
 /// - date-format: how dates are written, with `[year]`, `[month]`, `[day]`, `[hour]`,
 ///   `[minute]` and `[second]`, e.g. `"[day]/[month]/[year]"`. With a time, values are
 ///   datetimes. Values it doesn't match are still read as ISO dates (`2025-03-01`). A format
@@ -187,7 +192,7 @@
 /// Row numbers in error messages count the header as row 1 and skip blank lines.
 /// Integers have at most 18 digits; longer ones are read as floats (force `str` for IDs).
 /// Numbers too large or small for a float become infinity or ±0.0, as with `float()`.
-#let read-csv(source, schema: (:), na: ("", "NA"), delimiter: ",", trim: false, thousands: none, date-format: none, engine: "plugin") = {
+#let read-csv(source, schema: (:), na: ("", "NA"), delimiter: ",", trim: false, thousands: none, decimal: ".", date-format: none, engine: "plugin") = {
   let data = if type(source) == bytes { source }
     else if type(source) == path { read(source, encoding: none) }
     else if type(source) == str {
@@ -200,17 +205,23 @@
   if type(schema) != dictionary { fail("read-csv", "schema must be a dictionary, found " + type-name(schema)) }
   let forced = schema.pairs().map(((name, v)) => (name, kind-of(name, v))).to-dict()
   if type(trim) != bool { fail("read-csv", "trim must be true or false") }
-  if thousands != none and (type(thousands) != str or thousands.codepoints().len() != 1 or thousands.match(regex("^[0-9.+eE-]$")) != none) {
-    fail("read-csv", "thousands must be a single character other than a digit, a sign, a point or e, e.g. \",\"")
+  let separator(v) = type(v) == str and v.codepoints().len() == 1 and v.match(regex("^[0-9+eE-]$")) == none
+  if thousands != none and not separator(thousands) {
+    fail("read-csv", "thousands must be a single character other than a digit, a sign or e, e.g. \",\"")
+  }
+  if not separator(decimal) { fail("read-csv", "decimal must be a single character other than a digit, a sign or e, e.g. \",\"") }
+  if thousands == decimal {
+    fail("read-csv", "thousands and decimal must differ (the decimal separator is " + repr(decimal) + "); for \"1.234,5\" pass thousands: \".\", decimal: \",\"")
   }
   if date-format != none and type(date-format) != str { fail("read-csv", "date-format must be a string such as \"[day]/[month]/[year]\"") }
   let rules = (
     thousands: thousands,
-    thousands-re: if thousands != none { regex("^([+-]?[0-9]{1,3}(?:" + re-escape(thousands) + "[0-9]{3})+)([.eE].*)?$") },
+    decimal: decimal,
+    thousands-re: if thousands != none { regex("^([+-]?[0-9]{1,3}(?:" + re-escape(thousands) + "[0-9]{3})+)((?:" + re-escape(decimal) + "|[eE]).*)?$") },
     fmt: if date-format != none { compile-format(date-format) },
   )
 
-  let parsed = if engine == "plugin" { parse-plugin(data, delimiter, na, forced, trim, thousands, date-format) }
+  let parsed = if engine == "plugin" { parse-plugin(data, delimiter, na, forced, trim, thousands, decimal, date-format) }
     else if engine == "typst" { parse-typst(data, delimiter, na, forced, trim, rules) }
     else { fail("read-csv", "engine must be \"plugin\" or \"typst\", found " + repr(engine)) }
 

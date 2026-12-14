@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `replace` swaps values for others; `value-counts` counts the rows of each distinct value, most common first.
 - `join` pairs keys with different names: `on: (id: "customer")`.
 - `levels` gives a column an order for its values (ordered categories), which `sort`, `group-by` and `pivot` follow (and `value-counts` within equal counts); `cut` sets its bins as levels.
-- `read-csv` options: `trim` (whitespace around values and names), `thousands` (a digit-group separator such as `","`) and `date-format` (e.g. `"[day]/[month]/[year]"`), in both engines.
+- `read-csv` options: `trim` (whitespace around values and names), `thousands` (a digit-group separator such as `","`), `decimal` (e.g. `","` for `"1.234,5"`) and `date-format` (e.g. `"[day]/[month]/[year]"`), in both engines.
 - `cov` gives sample covariances, laid out as `corr`.
 - `ols` reports two-sided p-values in its summary.
 
