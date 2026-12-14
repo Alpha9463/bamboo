@@ -50,7 +50,26 @@
 #close(fit.adj-r2, 0.9983496811972383)
 #close(fit.sigma, 0.15365907428821446)
 #assert.eq(fit.n, 6)
-#assert.eq(bb.names(fit.summary), ("term", "estimate", "std-error", "t-value"))
+#assert.eq(bb.names(fit.summary), ("term", "estimate", "std-error", "t-value", "p-value"))
+// p-values match SciPy's Student t (two-sided, n − k degrees of freedom)
+#let pv = bb.col(fit.summary, "p-value")
+#close(pv.at(0), 0.6220571358452299)
+#close(pv.at(1), 8.554184543127032e-05)
+#close(pv.at(2), 0.21756080173416917)
+
+// cov matches NumPy (ddof 1); pairs use complete rows
+#let cv = bb.cov(t)
+#assert.eq(bb.names(cv), ("column", "x", "x2", "y"))
+#close(bb.col(cv, "x").at(0), 3.5)
+#close(bb.col(cv, "x").at(2), 7.069999999999999)
+#close(bb.col(cv, "y").at(2), 14.307)
+#close(bb.col(cv, "x2").at(1), 3.5)
+#let cm2 = bb.cov(bb.from-cols((a: (1, 2, none, 4), b: (2, 4, 5, 8), k: (1, 1, 1, 1))))
+#close(bb.col(cm2, "b").at(0), 4.666666666666666)
+#assert.eq(bb.col(cm2, "k"), (0.0, 0.0, 0.0))
+#assert(catch(() => bb.cov(t, "g")).contains("bamboo.cov: column \"g\" has type str"))
+#assert(catch(() => bb.cov(bb.from-cols((a: (1e200, -1e200), b: (1e200, -1e200))))).contains("too large"))
+#assert.eq(bb.pipe(t, bb.cov("x", "y")), bb.cov(t, "x", "y"))
 // Rows with a missing value are left out; no intercept fits through the origin.
 #let fm = bb.ols(bb.from-cols((y: (2, 4, none, 8.5), x: (1, 2, 3, 4))), "y", "x", intercept: false)
 #assert.eq((fm.n, fm.coef.keys()), (3, ("x",)))
@@ -173,3 +192,4 @@
   assert.eq(bb.col(h, "count").sum(), 1)
 }
 #assert.eq(bb.box-stats(bb.from-cols((v: (6.6646608447007e-310, -8.9611808335e-314))), "v", whisker: 0.5).outliers, ())
+#assert.eq(bb.col(bb.cov(bb.from-cols((a: (1, none), b: (none, 2)))), "b"), (none, none))

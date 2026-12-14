@@ -13,10 +13,23 @@
 //! | datetime | `YYYY-MM-DD[T ]HH:MM:SS` (valid ranges), or a date (midnight)  |
 //! | str      | anything                                                       |
 //!
+//! Options change the rules the same way in both engines:
+//! - `trim`: fields and header names lose surrounding Unicode whitespace
+//!   (`str::trim`, which Typst's `str.trim()` also uses) before anything else.
+//! - `thousands`: a separator that may group the integer part of an int or float in
+//!   threes (`^([+-]?[0-9]{1,3}(S[0-9]{3})+)([.eE].*)?$`); a matching value loses its
+//!   separators before the number rules apply.
+//! - `date-format`: Typst-style components `[year]` (4 digits), `[month]`, `[day]`,
+//!   `[hour]`, `[minute]`, `[second]` (1 or 2 digits, or exactly 2 before another
+//!   component or a digit) and literal text. A value it matches (and that is a real
+//!   date and time) is a date, or a datetime when the format has a time; anything else
+//!   falls back to the ISO rules.
+//!
 //! Row numbers in error messages count the header as row 1 and skip blank
 //! lines, because Typst's `csv()` gives the Typst engine no line positions.
 
 use ciborium::Value;
+use std::borrow::Cow;
 #[cfg(target_arch = "wasm32")]
 use wasm_minimal_protocol::*;
 
@@ -98,7 +111,11 @@ fn parse_date(s: &[u8]) -> Option<i64> {
     if s.len() != 10 || s[4] != b'-' || s[7] != b'-' {
         return None;
     }
-    let (y, m, d) = (digits(&s[0..4])?, digits(&s[5..7])?, digits(&s[8..10])?);
+    days_from_civil(digits(&s[0..4])?, digits(&s[5..7])?, digits(&s[8..10])?)
+}
+
+/// Days since 1970-01-01, if `y-m-d` is a real calendar date.
+fn days_from_civil(y: i64, m: i64, d: i64) -> Option<i64> {
     let month_len = [
         31,
         if is_leap(y) { 29 } else { 28 },
@@ -138,29 +155,203 @@ fn parse_datetime(s: &[u8]) -> Option<i64> {
     Some(days * 86_400 + h * 3600 + mi * 60 + sec)
 }
 
+/// `s` without its thousands separators, when they group the integer part in threes;
+/// otherwise `s` as it is (and a separator left in it fails the number rules).
+fn strip_thousands(s: &str, sep: char) -> Cow<'_, str> {
+    if !s.contains(sep) {
+        return Cow::Borrowed(s);
+    }
+    let sign = if s.starts_with(['+', '-']) { 1 } else { 0 };
+    let lead = s[sign..].bytes().take_while(u8::is_ascii_digit).count();
+    if !(1..=3).contains(&lead) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = s[..sign + lead].to_owned();
+    let mut rest = &s[sign + lead..];
+    while let Some(r) = rest.strip_prefix(sep) {
+        if r.len() < 3 || !r.as_bytes()[..3].iter().all(u8::is_ascii_digit) {
+            return Cow::Borrowed(s);
+        }
+        out.push_str(&r[..3]);
+        rest = &r[3..];
+    }
+    if out.len() == sign + lead || !(rest.is_empty() || rest.starts_with(['.', 'e', 'E'])) {
+        return Cow::Borrowed(s);
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
+}
+
+/// A `date-format` component; its value is its index into a matched `[i64; 6]`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Part {
+    Year,
+    Month,
+    Day,
+    Hour,
+    Minute,
+    Second,
+}
+
+#[derive(Debug)]
+enum Item {
+    Lit(String),
+    Num(Part, usize, usize),
+}
+
+#[derive(Debug)]
+struct DateFormat {
+    items: Vec<Item>,
+    time: bool,
+}
+
+/// Parses a `date-format`; `read-csv` has already checked it, so errors here are terse.
+fn parse_format(f: &str) -> Result<DateFormat, String> {
+    let bad = || format!("invalid date-format `{f}`");
+    let mut items = Vec::new();
+    let mut rest = f;
+    while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix('[') {
+            let end = r.find(']').ok_or_else(bad)?;
+            let part = match &r[..end] {
+                "year" => Part::Year,
+                "month" => Part::Month,
+                "day" => Part::Day,
+                "hour" => Part::Hour,
+                "minute" => Part::Minute,
+                "second" => Part::Second,
+                _ => return Err(bad()),
+            };
+            items.push(Item::Num(
+                part,
+                if part == Part::Year { 4 } else { 1 },
+                if part == Part::Year { 4 } else { 2 },
+            ));
+            rest = &r[end + 1..];
+        } else {
+            let end = rest.find('[').unwrap_or(rest.len());
+            items.push(Item::Lit(rest[..end].to_owned()));
+            rest = &rest[end..];
+        }
+    }
+    // a 1–2 digit component right before another one or a digit takes exactly 2 digits
+    for i in 0..items.len() {
+        let fixed = match items.get(i + 1) {
+            Some(Item::Num(..)) => true,
+            Some(Item::Lit(l)) => l.starts_with(|c: char| c.is_ascii_digit()),
+            None => false,
+        };
+        if let Item::Num(p, min, _) = &mut items[i]
+            && *p != Part::Year
+            && fixed
+        {
+            *min = 2;
+        }
+    }
+    let count = |p: Part| {
+        items
+            .iter()
+            .filter(|it| matches!(it, Item::Num(q, ..) if *q == p))
+            .count()
+    };
+    let parts = [
+        Part::Year,
+        Part::Month,
+        Part::Day,
+        Part::Hour,
+        Part::Minute,
+        Part::Second,
+    ]
+    .map(count);
+    if parts[..3] != [1, 1, 1] || parts[3..].iter().any(|&n| n > 1) || (parts[4] > parts[3]) || (parts[5] > parts[4]) {
+        return Err(bad());
+    }
+    Ok(DateFormat {
+        time: parts[3] == 1,
+        items,
+    })
+}
+
+/// The components of `s` if it has the shape of `f` (calendar not yet checked).
+fn match_format(f: &DateFormat, s: &str) -> Option<[i64; 6]> {
+    let mut v = [0i64; 6];
+    let mut rest = s;
+    for item in &f.items {
+        match item {
+            Item::Lit(l) => rest = rest.strip_prefix(l.as_str())?,
+            Item::Num(p, min, max) => {
+                let n = rest.bytes().take(*max).take_while(u8::is_ascii_digit).count();
+                if n < *min {
+                    return None;
+                }
+                v[*p as usize] = digits(&rest.as_bytes()[..n])?;
+                rest = &rest[n..];
+            }
+        }
+    }
+    rest.is_empty().then_some(v)
+}
+
+/// Seconds since the epoch (or days, for a format without a time) if `s` matches `f`.
+fn parse_formatted(f: &DateFormat, s: &str) -> Option<i64> {
+    let v = match_format(f, s)?;
+    if v[3] > 23 || v[4] > 59 || v[5] > 59 {
+        return None;
+    }
+    let days = days_from_civil(v[0], v[1], v[2])?;
+    Some(if f.time {
+        days * 86_400 + v[3] * 3600 + v[4] * 60 + v[5]
+    } else {
+        days
+    })
+}
+
 /// Dates and datetimes travel as day/second offsets from the epoch; Typst rebuilds them.
 /// Floats out of range become ±infinity or 0.0, as Typst's `float()` does.
-fn parse_as(s: &str, kind: Kind) -> Option<Value> {
+fn parse_as(s: &str, kind: Kind, o: &Rules) -> Option<Value> {
+    let num = |s| match o.thousands {
+        Some(sep) => strip_thousands(s, sep),
+        None => Cow::Borrowed(s),
+    };
+    // only dates and datetimes try the format
+    let fmt = || o.date_format.as_ref().and_then(|f| Some((f, parse_formatted(f, s)?)));
     Some(match kind {
-        Kind::Int if looks_int(s) => Value::Integer(s.parse::<i64>().ok()?.into()),
-        Kind::Float if looks_numeric(s) => Value::Float(s.parse::<f64>().ok()?),
+        Kind::Int => {
+            let s = num(s);
+            if !looks_int(&s) {
+                return None;
+            }
+            Value::Integer(s.parse::<i64>().ok()?.into())
+        }
+        Kind::Float => {
+            let s = num(s);
+            if !looks_numeric(&s) {
+                return None;
+            }
+            Value::Float(s.parse::<f64>().ok()?)
+        }
         Kind::Bool => Value::Bool(match s {
             "true" | "TRUE" | "True" => true,
             "false" | "FALSE" | "False" => false,
             _ => return None,
         }),
-        Kind::Date => Value::Integer(parse_date(s.as_bytes())?.into()),
+        Kind::Date => match fmt() {
+            Some((f, days)) if !f.time => Value::Integer(days.into()),
+            _ => Value::Integer(parse_date(s.as_bytes())?.into()),
+        },
         // A datetime column may mix in plain dates (read as midnight).
-        Kind::Datetime => {
-            let b = s.as_bytes();
-            Value::Integer(parse_datetime(b).or_else(|| Some(parse_date(b)? * 86_400))?.into())
-        }
+        Kind::Datetime => match fmt() {
+            Some((f, v)) => Value::Integer((if f.time { v } else { v * 86_400 }).into()),
+            None => {
+                let b = s.as_bytes();
+                Value::Integer(parse_datetime(b).or_else(|| Some(parse_date(b)? * 86_400))?.into())
+            }
+        },
         Kind::Str => Value::Text(s.to_owned()),
-        _ => return None,
     })
 }
 
-fn infer(values: &[Option<&str>]) -> Kind {
+fn infer(values: &[Option<&str>], o: &Rules) -> Kind {
     if values.iter().all(Option::is_none) {
         return Kind::Str;
     }
@@ -168,14 +359,23 @@ fn infer(values: &[Option<&str>]) -> Kind {
     INFERENCE_ORDER[..INFERENCE_ORDER.len() - 1]
         .iter()
         .copied()
-        .find(|&k| values.iter().flatten().all(|s| parse_as(s, k).is_some()))
+        .find(|&k| values.iter().flatten().all(|s| parse_as(s, k, o).is_some()))
         .unwrap_or(Kind::Str)
+}
+
+/// The options that change how values are read.
+#[derive(Default)]
+struct Rules {
+    thousands: Option<char>,
+    date_format: Option<DateFormat>,
 }
 
 struct Opts {
     delimiter: u8,
     na: Vec<String>,
     types: Vec<(String, Kind)>,
+    trim: bool,
+    rules: Rules,
 }
 
 fn read_opts(bytes: &[u8]) -> Result<Opts, String> {
@@ -183,6 +383,8 @@ fn read_opts(bytes: &[u8]) -> Result<Opts, String> {
         delimiter: b',',
         na: vec![String::new(), "NA".into()],
         types: Vec::new(),
+        trim: false,
+        rules: Rules::default(),
     };
     if bytes.is_empty() {
         return Ok(opts);
@@ -221,6 +423,20 @@ fn read_opts(bytes: &[u8]) -> Result<Opts, String> {
                 }
             }
             (Some("types"), _) => return Err("types must be a dictionary".into()),
+            (Some("trim"), Value::Bool(b)) => opts.trim = b,
+            (Some("trim"), _) => return Err("trim must be true or false".into()),
+            (Some("thousands"), Value::Null) => opts.rules.thousands = None,
+            (Some("thousands"), Value::Text(t)) if t.chars().count() == 1 => {
+                let c = t.chars().next().unwrap_or(',');
+                if c.is_ascii_digit() || matches!(c, '.' | '+' | '-' | 'e' | 'E') {
+                    return Err("thousands must not be a digit, a sign, a point or e".into());
+                }
+                opts.rules.thousands = Some(c);
+            }
+            (Some("thousands"), _) => return Err("thousands must be a single character".into()),
+            (Some("date-format"), Value::Null) => opts.rules.date_format = None,
+            (Some("date-format"), Value::Text(f)) => opts.rules.date_format = Some(parse_format(&f)?),
+            (Some("date-format"), _) => return Err("date-format must be a string".into()),
             (Some(other), _) => return Err(format!("unknown option `{other}`")),
             (None, _) => return Err("option keys must be strings".into()),
         }
@@ -256,7 +472,8 @@ fn write_value(buf: &mut Vec<u8>, value: &Value) -> Result<(), String> {
 /// Parse CSV (with a header row) into typed columns.
 ///
 /// Options (CBOR dict, all optional): `delimiter`, `na` (tokens meaning missing),
-/// `types` (column name -> "int" | "float" | "bool" | "date" | "datetime" | "str").
+/// `types` (column name -> "int" | "float" | "bool" | "date" | "datetime" | "str"),
+/// `trim`, `thousands` and `date-format` (see the module docs).
 /// Returns CBOR `{names: [str], cols: [[value]], types: [str]}` with `null` for missing values.
 pub fn parse_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
     let opts = read_opts(opts)?;
@@ -265,7 +482,7 @@ pub fn parse_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
         .headers()
         .map_err(|e| e.to_string())?
         .iter()
-        .map(str::to_owned)
+        .map(|h| if opts.trim { h.trim() } else { h }.to_owned())
         .collect();
 
     // All field text goes into one buffer, with one end offset per field (about
@@ -282,7 +499,7 @@ pub fn parse_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
     let mut record = csv::StringRecord::new();
     while reader.read_record(&mut record).map_err(|e| e.to_string())? {
         for field in record.iter() {
-            text.push_str(field);
+            text.push_str(if opts.trim { field.trim() } else { field });
             ends.push(text.len());
         }
         nrows += 1;
@@ -309,7 +526,7 @@ pub fn parse_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
             .map(|i| Some(field(i, j)).filter(|f| !opts.na.iter().any(|t| t == f)))
             .collect();
         let forced = opts.types.iter().find(|(n, _)| n == name).map(|(_, k)| *k);
-        let kind = forced.unwrap_or_else(|| infer(&view));
+        let kind = forced.unwrap_or_else(|| infer(&view, &opts.rules));
         write_header(&mut buf, 4, view.len());
         for (i, v) in view.iter().enumerate() {
             match v {
@@ -321,7 +538,7 @@ pub fn parse_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
                 }
                 Some(s) => write_value(
                     &mut buf,
-                    &parse_as(s, kind).ok_or_else(|| {
+                    &parse_as(s, kind, &opts.rules).ok_or_else(|| {
                         format!("column `{name}`, row {}: cannot read `{s}` as {}", i + 2, kind.name())
                     })?,
                 )?,
@@ -422,8 +639,16 @@ mod tests {
                 .flat_map(|w| alphabet.iter().map(move |c| format!("{w}{c}")))
                 .collect();
             for w in &words {
-                assert_eq!(parse_as(w, Kind::Int).is_some(), int_re.is_match(w), "int: {w:?}");
-                assert_eq!(parse_as(w, Kind::Float).is_some(), float_re.is_match(w), "float: {w:?}");
+                assert_eq!(
+                    parse_as(w, Kind::Int, &no_rules()).is_some(),
+                    int_re.is_match(w),
+                    "int: {w:?}"
+                );
+                assert_eq!(
+                    parse_as(w, Kind::Float, &no_rules()).is_some(),
+                    float_re.is_match(w),
+                    "float: {w:?}"
+                );
             }
         }
         for w in [
@@ -437,9 +662,101 @@ mod tests {
             ".",
             "1e",
         ] {
-            assert_eq!(parse_as(w, Kind::Int).is_some(), int_re.is_match(w), "int: {w:?}");
-            assert_eq!(parse_as(w, Kind::Float).is_some(), float_re.is_match(w), "float: {w:?}");
+            assert_eq!(
+                parse_as(w, Kind::Int, &no_rules()).is_some(),
+                int_re.is_match(w),
+                "int: {w:?}"
+            );
+            assert_eq!(
+                parse_as(w, Kind::Float, &no_rules()).is_some(),
+                float_re.is_match(w),
+                "float: {w:?}"
+            );
         }
+    }
+
+    fn no_rules() -> Rules {
+        Rules::default()
+    }
+
+    /// The thousands rule against its documented regex, on every short string over
+    /// an alphabet with the separator, digits and the other number characters.
+    #[test]
+    fn thousands_rule_matches_the_typst_regex() {
+        let re = regex::Regex::new(r"^([+-]?[0-9]{1,3}(?:,[0-9]{3})+)([.eE].*)?$").unwrap();
+        let alphabet = ['1', '0', ',', '.', 'e', '-', 'a'];
+        let mut words = vec![String::new()];
+        for _ in 0..7 {
+            words = words
+                .iter()
+                .flat_map(|w| alphabet.iter().map(move |c| format!("{w}{c}")))
+                .collect();
+            for w in &words {
+                let want = match re.captures(w) {
+                    Some(c) => format!("{}{}", c[1].replace(',', ""), c.get(2).map_or("", |m| m.as_str())),
+                    None => w.clone(),
+                };
+                assert_eq!(strip_thousands(w, ','), want, "{w:?}");
+            }
+        }
+    }
+
+    /// Date formats against the regex the Typst engine builds from them.
+    #[test]
+    fn date_formats_match_the_typst_regex() {
+        for (fmt, re) in [
+            ("[day]/[month]/[year]", r"^([0-9]{1,2})/([0-9]{1,2})/([0-9]{4})$"),
+            ("[year][month][day]", r"^([0-9]{4})([0-9]{2})([0-9]{1,2})$"),
+            ("[day][month]-[year]", r"^([0-9]{2})([0-9]{1,2})-([0-9]{4})$"),
+        ] {
+            let (re, f) = (regex::Regex::new(re).unwrap(), parse_format(fmt).unwrap());
+            let alphabet = ['1', '0', '/', '-'];
+            let mut words = vec![String::new()];
+            for _ in 0..10 {
+                words = words
+                    .iter()
+                    .flat_map(|w| alphabet.iter().map(move |c| format!("{w}{c}")))
+                    .collect();
+                for w in &words {
+                    assert_eq!(match_format(&f, w).is_some(), re.is_match(w), "{fmt} {w:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn read_options_trim_thousands_and_dates() {
+        let opts = Value::Map(vec![
+            ("trim".into(), true.into()),
+            ("thousands".into(), ",".into()),
+            ("date-format".into(), "[day]/[month]/[year]".into()),
+        ]);
+        let csv = " a , b ,c,d\n\"1,234\", x ,\"-12,345.5\",3/1/2024\n NA ,y,7,31/12/1999\n";
+        let cols = parse(csv, opts).unwrap();
+        assert_eq!(
+            cols.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(),
+            ["a", "b", "c", "d"]
+        );
+        assert_eq!(kinds(&cols), ["int", "str", "float", "date"]);
+        assert_eq!(cols[0].2, [Value::Integer(1234.into()), Value::Null]);
+        assert_eq!(cols[2].2[0], Value::Float(-12345.5));
+        assert_eq!(cols[3].2[0], Value::Integer(19_725.into()));
+        // badly grouped numbers are text; a time in the format makes datetimes
+        let opts = opt("thousands", ",".into());
+        assert_eq!(kinds(&parse("a\n\"1,23\"\n", opts.clone()).unwrap()), ["str"]);
+        assert_eq!(kinds(&parse("a\n\"1,234,5\"\n", opts).unwrap()), ["str"]);
+        let fmt = opt("date-format", "[day]/[month]/[year] [hour]:[minute]".into());
+        let cols = parse("t\n2/1/1970 0:01\n1970-01-01\n", fmt).unwrap();
+        assert_eq!(cols[0].1, "datetime");
+        assert_eq!(cols[0].2, [Value::Integer(86_460.into()), Value::Integer(0.into())]);
+        let bad = parse("a\n", opt("date-format", "[month]/[day]".into()));
+        assert!(bad.unwrap_err().contains("invalid date-format"));
+        assert!(
+            parse("a\n", opt("thousands", ".".into()))
+                .unwrap_err()
+                .contains("thousands")
+        );
+        assert!(parse("a\n", opt("trim", "yes".into())).unwrap_err().contains("trim"));
     }
 
     #[test]

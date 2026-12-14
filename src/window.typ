@@ -7,10 +7,10 @@
 
 // `compute` maps a group's values, in row order, to one result each. `needs` and
 // `gives` are as for aggregations (see agg.typ). `fn` names the operation in type errors,
-// `name` (default `fn`) everywhere else.
-#let make-op(fn, col, compute, needs: none, gives: none, name: none) = {
+// `name` (default `fn`) everywhere else. `levels` orders the result's values (see `levels`).
+#let make-op(fn, col, compute, needs: none, gives: none, name: none, levels: none) = {
   if type(col) != str { fail(fn, "the column name must be a string, found " + type-name(col)) }
-  (__bamboo-op: op-tag, fn: fn, name: if name == none { fn } else { name }, col: col, compute: compute, needs: needs, gives: gives)
+  (__bamboo-op: op-tag, fn: fn, name: if name == none { fn } else { name }, col: col, compute: compute, needs: needs, gives: gives, levels: levels)
 }
 
 #let is-op(x) = type(x) == dictionary and x.at("__bamboo-op", default: none) == op-tag
@@ -163,6 +163,7 @@
 /// Puts each number into a bin between ascending `edges`, e.g. `cut("age", (0, 18, 65, float.inf))`.
 /// Bins include their start; the last also includes its end (as `hist`). The result is the
 /// bin's label, `"[0, 18)"` or one of `labels`; values outside the edges give `none`.
+/// The labels become the column's levels, so sorting and grouping keep the bins in order.
 #let cut(..args, labels: auto) = {
   let pos = args.pos()
   if args.named().len() > 0 or pos.len() != 2 {
@@ -191,5 +192,8 @@
       out.push(labels.at(lo))
     }
     out
-  }, needs: numeric, gives: if labels.all(l => type(l) == str) { str } else { none })
+  }, needs: numeric, gives: if labels.all(l => type(l) == str) { str } else { none },
+    // repeated labels merge bins; levels need one type, so labels that mix types give none
+    // (types first: dedup takes 1 and 1.0 for one value)
+    levels: { let l = labels.filter(l => l != none); if l.len() > 0 and l.map(type).dedup().len() == 1 { l.dedup() } })
 }

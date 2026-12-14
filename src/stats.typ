@@ -91,34 +91,110 @@
   calc.max(-1.0, calc.min(1.0, sab / (if saa * sbb < float.inf { calc.sqrt(saa * sbb) } else { calc.sqrt(saa) * calc.sqrt(sbb) })))
 }
 
+// Sample covariance (n − 1) of two float arrays over the rows where both are present.
+#let covariance(x, y) = {
+  let (a, b) = ((), ())
+  for (u, v) in x.zip(y) { if u != none and v != none { a.push(u); b.push(v) } }
+  if a.len() < 2 { return none }
+  let (ma, mb) = (mean-of(a), mean-of(b))
+  let s = 0.0
+  for (u, v) in a.zip(b) { s += (u - ma) * (v - mb) }
+  if calc.abs(s) == float.inf or s != s { fail("cov", "values are too large (their products overflow)") }
+  s / (a.len() - 1)
+}
+
+// A symmetric matrix of `f` over pairs of number columns, as a frame with a `column` column.
+#let pair-matrix(fn, t, names, f) = {
+  let names = if names.pos().len() == 0 { t.cols.keys().filter(n => t.schema.at(n) in numeric) } else { names.pos() }
+  expect-columns(fn, t, names)
+  expect-unique(fn, names)
+  expect-numeric(fn, t, names)
+  if "column" in names { fail(fn, "a column named \"column\" clashes with the label column; rename it first") }
+  let cols = names.map(n => floats(fn, n, t.cols.at(n)))
+  // the matrix is symmetric: compute each pair once
+  let k = names.len()
+  let m = range(k).map(_ => range(k).map(_ => none))
+  for i in range(k) {
+    for j in range(i, k) {
+      let v = f(cols.at(i), cols.at(j), i == j)
+      m.at(i).at(j) = v
+      m.at(j).at(i) = v
+    }
+  }
+  let out = (column: names) + names.zip(m).to-dict()
+  let result = build(fn, out, names.len())
+  for n in names { result.schema.insert(n, float) }
+  result
+}
+
 /// Pearson correlations between number columns (all of them by default), as a
 /// frame with a `column` column and one column per variable. Each pair uses the
 /// rows where both values are present; `none` when there are fewer than two or a
 /// column doesn't vary.
 #let corr = verb("corr", (t, ..names) => {
   no-named("corr", names)
-  let names = if names.pos().len() == 0 { t.cols.keys().filter(n => t.schema.at(n) in numeric) } else { names.pos() }
-  expect-columns("corr", t, names)
-  expect-unique("corr", names)
-  expect-numeric("corr", t, names)
-  if "column" in names { fail("corr", "a column named \"column\" clashes with the label column; rename it first") }
-  let cols = names.map(n => floats("corr", n, t.cols.at(n)))
-  // the matrix is symmetric: compute each pair once
-  let k = names.len()
-  let m = range(k).map(_ => range(k).map(_ => none))
-  for i in range(k) {
-    for j in range(i, k) {
-      let v = pearson(cols.at(i), cols.at(j))
-      if i == j and v != none { v = 1.0 }
-      m.at(i).at(j) = v
-      m.at(j).at(i) = v
-    }
-  }
-  let out = (column: names) + names.zip(m).to-dict()
-  let result = build("corr", out, names.len())
-  for n in names { result.schema.insert(n, float) }
-  result
+  pair-matrix("corr", t, names, (x, y, same) => {
+    let v = pearson(x, y)
+    if same and v != none { 1.0 } else { v }
+  })
 })
+
+/// Sample covariances (n − 1) between number columns (all of them by default), laid out
+/// as `corr`. Each pair uses the rows where both values are present; `none` when there are
+/// fewer than two.
+#let cov = verb("cov", (t, ..names) => {
+  no-named("cov", names)
+  pair-matrix("cov", t, names, (x, y, same) => covariance(x, y))
+})
+
+// ln Γ(x) for x ≥ 0.5 (Lanczos, g = 7, n = 9: about 15 significant digits).
+#let lanczos = (0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
+  -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7)
+#let ln-gamma(x) = {
+  let z = x - 1
+  let s = lanczos.first()
+  for i in range(1, 9) { s += lanczos.at(i) / (z + i) }
+  let w = z + 7.5
+  0.5 * calc.ln(2 * calc.pi) + (z + 0.5) * calc.ln(w) - w + calc.ln(s)
+}
+
+// The continued fraction of the incomplete beta function (modified Lentz, as in
+// Numerical Recipes' betacf); it converges in about √max(a, b) steps.
+#let beta-cf(a, b, x) = {
+  let tiny = 1e-300
+  let fix(v) = if calc.abs(v) < tiny { tiny } else { v }
+  let c = 1.0
+  let d = 1 / fix(1 - (a + b) * x / (a + 1))
+  let h = d
+  for m in range(1, 100000) {
+    let aa = m * (b - m) * x / ((a - 1 + 2 * m) * (a + 2 * m))
+    d = 1 / fix(1 + aa * d)
+    c = fix(1 + aa / c)
+    h *= d * c
+    aa = -(a + m) * (a + b + m) * x / ((a + 2 * m) * (a + 1 + 2 * m))
+    d = 1 / fix(1 + aa * d)
+    c = fix(1 + aa / c)
+    h *= d * c
+    if calc.abs(d * c - 1) < 1e-15 { break }
+  }
+  h
+}
+
+// The regularized incomplete beta function I_x(a, b), with y = 1 − x passed in so that
+// x close to 1 keeps its precision.
+#let beta-inc(a, b, x, y) = {
+  if x <= 0 { return 0.0 }
+  if y <= 0 { return 1.0 }
+  let front = calc.exp(ln-gamma(a + b) - ln-gamma(a) - ln-gamma(b) + a * calc.ln(x) + b * calc.ln(y))
+  if x < (a + 1) / (a + b + 2) { front * beta-cf(a, b, x) / a } else { 1 - front * beta-cf(b, a, y) / b }
+}
+
+// Two-sided p-value of a t statistic with `df` degrees of freedom.
+#let t-p-value(t, df) = {
+  let t2 = t * t
+  if t2 == float.inf { return 0.0 }
+  calc.min(1.0, calc.max(0.0, beta-inc(df / 2, 0.5, df / (df + t2), t2 / (df + t2))))
+}
 
 // Solves the symmetric positive semi-definite system `a x = b` by Gauss-Jordan
 // elimination; returns the solution and the inverse of `a`, or none if `a` is
@@ -144,7 +220,8 @@
 /// Ordinary least squares: `ols(t, "y", "x1", "x2")` fits y = intercept + b1 x1 + b2 x2
 /// on the rows where every value is present. Returns a dictionary:
 /// - coef: the estimates by name, e.g. `fit.coef.x1` (and `fit.coef.intercept`);
-/// - summary: a frame with columns term, estimate, std-error, t-value;
+/// - summary: a frame with columns term, estimate, std-error, t-value and p-value
+///   (two-sided, from Student's t with n − k degrees of freedom);
 /// - r2, adj-r2: the (adjusted) coefficient of determination (`none` for a constant y
 ///   when there is an intercept, or a y of all zeros without one);
 ///   without an intercept they use the uncentred total sum of squares, as R and statsmodels do;
@@ -219,13 +296,15 @@
   }
   let r2 = if tss > 0 and not (intercept and y-constant) { 1 - rss / tss } else { none }
   let dof = if intercept { n - 1 } else { n }
+  let tv = est.zip(se).map(((b, s)) => if s > 0 { b / s } else { none })
   let summary = build("ols", (
     term: terms,
     estimate: est,
     std-error: se,
-    t-value: est.zip(se).map(((b, s)) => if s > 0 { b / s } else { none }),
+    t-value: tv,
+    p-value: tv.map(v => if v == none { none } else { t-p-value(v, n - k) }),
   ), k)
-  for c in ("estimate", "std-error", "t-value") { summary.schema.insert(c, float) }
+  for c in ("estimate", "std-error", "t-value", "p-value") { summary.schema.insert(c, float) }
   (
     coef: terms.zip(est).to-dict(),
     summary: summary,

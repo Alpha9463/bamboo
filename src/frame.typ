@@ -115,7 +115,51 @@
 // Whether every value of a column is missing (such a column is typed str but stands for any type).
 #let all-missing(values) = values.all(v => v == none)
 
-#let make(schema, cols, n) = (__bamboo: tag, schema: schema, cols: cols, n: n)
+// `levels` gives some columns an order for their values (see `levels` in verbs.typ);
+// only the entries for columns in `cols` are kept.
+#let make(schema, cols, n, levels: (:)) = {
+  let lv = (:)
+  for (k, l) in levels { if k in cols { lv.insert(k, l) } }
+  (__bamboo: tag, schema: schema, cols: cols, n: n, levels: lv)
+}
+
+// A value's key, as `key-ids` keys a column's values: -0.0 as 0.0, a plain date as midnight.
+#let value-key(v) = repr(if type(v) == float { v + 0.0 } else if type(v) == datetime and is-date(v) { midnight(v) } else { v })
+
+// A number in a column's number type, so 1 finds 1.0 in a float column and 2.0 finds 2 in an int one.
+#let in-type(ty, v) = {
+  if ty == float and type(v) == int { float(v) }
+  else if ty == int and type(v) == float and calc.fract(v) == 0 and calc.abs(v) < 9e18 { int(v) } else { v }
+}
+
+// Each level's position, by its key.
+#let level-pos(levels) = {
+  let pos = (:)
+  for (i, l) in levels.enumerate() { pos.insert(value-key(l), i) }
+  pos
+}
+
+// Whether every present value is one of the levels.
+#let fits-levels(levels, values) = {
+  let pos = level-pos(levels)
+  for v in values { if v != none and value-key(v) not in pos { return false } }
+  true
+}
+
+// A level column's values as their positions (missing values stay none), for sorting.
+#let level-positions(t, name) = {
+  let pos = level-pos(t.levels.at(name))
+  let out = ()
+  for (v, id) in t.cols.at(name).zip(key-ids(t, (name,))) { out.push(if v == none { none } else { pos.at(id) }) }
+  out
+}
+
+// The levels of `t` that still hold after the columns of `new` replace its own.
+#let merge-levels(t, new) = {
+  let lv = (:)
+  for (k, l) in t.levels { if k not in new.cols or fits-levels(l, new.cols.at(k)) { lv.insert(k, l) } }
+  lv
+}
 
 // Builds a frame from equal-length columns, inferring each column's type.
 #let build(fn, cols, n, types: (:)) = {
@@ -142,7 +186,7 @@
     for i in idx { out.push(v.at(i)) }
     cols.insert(k, out)
   }
-  make(t.schema, cols, idx.len())
+  make(t.schema, cols, idx.len(), levels: t.levels)
 }
 
 /// Builds a frame from a dictionary of equal-length arrays: `(x: (1, 2), y: (3.5, none))`.

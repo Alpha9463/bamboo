@@ -66,3 +66,47 @@
 #assert(catch(() => bb.read-csv(bytes("a\n"), engine: "fast")).contains("engine must be"))
 #assert(catch(() => bb.read-csv(bytes("a\n"), delimiter: ";;")).contains("delimiter"))
 #assert(catch(() => bb.read-csv(bytes("a\n"), schema: (a: array))).contains("schema type"))
+
+// trim, thousands and date-format: both engines give the same frame
+#let both(data, ..opts) = {
+  let (p, t) = ("plugin", "typst").map(e => bb.read-csv(bytes(data), engine: e, ..opts))
+  assert.eq(p, t)
+  p
+}
+#let messy = " id , amount ,day, note\n1,\"1,234\",3/1/2024, a \n 2 ,\"-12,345.5\",31/12/1999,\u{a0}b\u{a0}\n3,NA ,2024-02-01,\u{200b}c\n"
+#let m = both(messy, trim: true, thousands: ",", date-format: "[day]/[month]/[year]")
+#assert.eq(bb.names(m), ("id", "amount", "day", "note"))
+#assert.eq(bb.schema(m), (id: int, amount: float, day: datetime, note: str))
+#assert.eq(bb.col(m, "amount"), (1234.0, -12345.5, none))
+#assert.eq(bb.col(m, "day"), (datetime(year: 2024, month: 1, day: 3), datetime(year: 1999, month: 12, day: 31), datetime(year: 2024, month: 2, day: 1)))
+#assert.eq(bb.col(m, "note"), ("a", "b", "\u{200b}c")) // Unicode whitespace is trimmed; a zero-width space is not whitespace
+#assert.eq(bb.names(both(messy)), (" id ", " amount ", "day", " note"))
+// badly grouped numbers stay text; other separators work
+#assert.eq(bb.schema(both("a\n\"1,23\"\n\"1,234,5\"\n", thousands: ",")).a, str)
+#assert.eq(bb.schema(both("a\n\"1,234.5,6\"\n", thousands: ",")).a, str)
+#assert.eq(bb.col(both("a\n1 234 567\n12\n", thousands: " "), "a"), (1234567, 12))
+#assert.eq(bb.col(both("a\n1\u{2009}234e2\n", thousands: "\u{2009}"), "a"), (123400.0,))
+#assert.eq(bb.col(both("a\n1'000\n", thousands: "'"), "a"), (1000,))
+#assert.eq(bb.col(both("a;b\n1,000;2\n", delimiter: ";", thousands: ","), "a"), (1000,))
+// date formats: times make datetimes, real dates only, ISO still works, compact formats
+#let dt = both("t\n2/1/1970 0:01\n1970-01-01\n", date-format: "[day]/[month]/[year] [hour]:[minute]")
+#assert.eq(bb.col(dt, "t"), (datetime(year: 1970, month: 1, day: 2, hour: 0, minute: 1, second: 0), datetime(year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0)))
+#assert.eq(bb.schema(both("d\n31/2/2024\n", date-format: "[day]/[month]/[year]")).d, str)
+// digits only also read as numbers, which are detected first, so force the type
+#assert.eq(bb.schema(both("d\n20240105\n", date-format: "[year][month][day]")).d, int)
+#assert.eq(bb.col(both("d\n20240105\n2024015\n", date-format: "[year][month][day]", schema: (d: "date")), "d"), (datetime(year: 2024, month: 1, day: 5), datetime(year: 2024, month: 1, day: 5)))
+#assert(catch(() => bb.read-csv(bytes("d\n202415\n"), date-format: "[year][month][day]", schema: (d: "date"))).contains("cannot read `202415` as date")) // month takes exactly 2 digits here, so not 2024-1-5
+#assert(catch(() => bb.read-csv(bytes("d\n202415\n"), engine: "typst", date-format: "[year][month][day]", schema: (d: "date"))).contains("cannot read `202415` as date"))
+#assert.eq(bb.col(both("d\nmonth 3, day 1, 2025\n", delimiter: ";", date-format: "month [month], day [day], [year]"), "d"), (datetime(year: 2025, month: 3, day: 1),))
+#assert.eq(bb.col(both("d\n3/1/2025\n", date-format: "[month]/[day]/[year]", schema: (d: "datetime")), "d"), (datetime(year: 2025, month: 3, day: 1, hour: 0, minute: 0, second: 0),))
+#assert(catch(() => bb.read-csv(bytes("d\n3/1/2025 1:00\n"), date-format: "[month]/[day]/[year] [hour]:[minute]", schema: (d: "date"))).contains("cannot read `3/1/2025 1:00` as date"))
+#assert(catch(() => bb.read-csv(bytes("d\n3/1/2025 1:00\n"), engine: "typst", date-format: "[month]/[day]/[year] [hour]:[minute]", schema: (d: "date"))).contains("cannot read `3/1/2025 1:00` as date"))
+// option errors
+#assert(catch(() => bb.read-csv(bytes("a\n"), date-format: "[month]/[day]")).contains("needs [year], [month] and [day], once each"))
+#assert(catch(() => bb.read-csv(bytes("a\n"), date-format: "[year]-[month]-[day] [weekday]")).contains("unknown component [weekday]"))
+#assert(catch(() => bb.read-csv(bytes("a\n"), date-format: "[year]-[month]-[day] [hour")).contains("a [ has no matching ]"))
+#assert(catch(() => bb.read-csv(bytes("a\n"), date-format: "[year]-[month]-[day] [second]")).contains("[second] needs [minute]"))
+#assert(catch(() => bb.read-csv(bytes("a\n"), date-format: 5)).contains("date-format must be a string"))
+#assert(catch(() => bb.read-csv(bytes("a\n"), thousands: ".")).contains("thousands must be a single character"))
+#assert(catch(() => bb.read-csv(bytes("a\n"), thousands: ",,")).contains("thousands must be a single character"))
+#assert(catch(() => bb.read-csv(bytes("a\n"), trim: "yes")).contains("trim must be true or false"))

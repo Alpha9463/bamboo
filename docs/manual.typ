@@ -116,7 +116,7 @@ resolved inside the package. The examples in this manual use a small file of mon
   takes the right-hand frame as its first argument.
 / Errors: name the function that failed, e.g. `bamboo.select: no column named "regoin"
   (columns: "date", "region", …)`.
-/ Statistics: `describe`, `corr`, `ols`, `hist` and `box-stats` need finite numbers: they
+/ Statistics: `describe`, `corr`, `cov`, `ols`, `hist` and `box-stats` need finite numbers: they
   reject infinity and NaN with an error naming the column. They compute with centred values,
   so data far from zero, such as years or timestamps, keeps its precision.
 / Size: all operations take time roughly proportional to the number of rows. At 100,000 rows,
@@ -127,7 +127,7 @@ resolved inside the package. The examples in this manual use a small file of mon
 
 = Loading and creating frames
 
-#fn("read-csv(source, schema: (:), na: (\"\", \"NA\"), delimiter: \",\", engine: \"plugin\")")[
+#fn("read-csv(source, schema: (:), na: (\"\", \"NA\"), delimiter: \",\", trim: false,\n  thousands: none, date-format: none, engine: \"plugin\")")[
   Reads CSV data with a header row and detects each column's type, trying in order: `int`,
   `float`, `bool` (`true`/`false` in lower, upper or title case), date (`2025-03-01`),
   date-time (`2025-03-01 14:30:00` or with a `T`), and finally `str`. A column holding both
@@ -137,11 +137,19 @@ resolved inside the package. The examples in this manual use a small file of mon
     leading zeros, or for IDs longer than 18 digits (otherwise read as floats).
   - `na`: cell values that mean missing.
   - `delimiter`: one ASCII character, e.g. `";"` or `"\t"`.
+  - `trim`: removes whitespace around every value and column name (before `na` is matched).
+  - `thousands`: a separator grouping digits in threes, e.g. `","` reads `"1,234.5"` as
+    `1234.5`. A number grouped any other way stays text. (Decimal commas are not supported.)
+  - `date-format`: how dates are written, from `[year]` (4 digits), `[month]`, `[day]`,
+    `[hour]`, `[minute]` and `[second]` (1 or 2 digits, or exactly 2 right before another
+    component or a digit) and other text, e.g. `"[day]/[month]/[year]"` or
+    `"[month]/[day]/[year] [hour]:[minute]"` (a time makes date-times). Values it doesn't
+    match are still read as ISO dates. Digits only, as `"[year][month][day]"`, also read as
+    numbers, which are detected first: add `schema: (day: "date")`.
   - `engine`: `"plugin"` (fast) or `"typst"` (pure Typst). Both give the same results and
     errors, except that malformed CSV (e.g. a row with too few fields) stops with Typst's
     own `csv()` error.
-  Values are read as written: spaces are not trimmed, so `"East "` and `"East"` are
-  different groups; clean them with `mutate`, e.g. `region: "region.trim()"`.
+  Without `trim`, values are read as written, so `"East "` and `"East"` are different groups.
   Error messages count the header as row 1 and skip blank lines.
 ]
 
@@ -193,6 +201,22 @@ resolved inside the package. The examples in this manual use a small file of mon
   Keeps only the named columns (in the given order), or removes them.
 ]
 #fn("rename(t, ..pairs)")[Renames columns, written `new: "old"`; column order is kept.]
+#fn("levels(t, ..orders)")[
+  Gives columns an order for their values, written `column: (value, …)`, e.g.
+  `bb.levels(t, size: ("S", "M", "L"))`. `sort`, `group-by` and `pivot` then follow that
+  order instead of sorting the values (missing values still come last), and so does
+  `value-counts` within equal counts.
+  Every present value must be a level. The order stays through filtering, sorting, joining
+  and reshaping; a column whose values change keeps it while they are all still levels.
+  `min`, `max` and `rank` compare the values themselves. `column: none` removes an order,
+  and `bb.levels(t)` returns the orders as a dictionary.
+]
+
+#example(```
+#let sized = bb.mutate(sales,
+  size: bb.cut("units", (0, 50, 100, 200), labels: ("small", "medium", "large")))
+#bb.table(bb.group-by(sized, "size", orders: bb.count()))
+```)
 #fn("filter(t, cond)")[
   Keeps the rows for which `cond` is `true`: a formula, e.g. `"units > 10"`, or a function of
   the row as a dictionary, `r => r.units > 10`. A function must test for missing values
@@ -215,7 +239,8 @@ resolved inside the package. The examples in this manual use a small file of mon
 #fn("sort(t, ..keys, desc: false)")[
   Sorts by one or more columns, descending with `desc: true`; give one direction per key to
   mix them, e.g. `bb.sort(t, "region", "units", desc: (false, true))`. Missing values go last
-  (also when descending); equal rows keep their order.
+  (also when descending); equal rows keep their order. A column with `levels` sorts in their
+  order.
 ]
 #fn("head(t, n)  tail(t, n)")[The first or last `n` rows (default 5).]
 
@@ -244,7 +269,7 @@ first), and give one value per row. With `mutate(by: …)` they restart for each
   [`rank(col, desc: false,` \ `  method: "average")`], [1 for the smallest value (the largest with `desc: true`); ties get the `"average"` rank (a float), the `"min"` or `"max"` rank, a `"dense"` rank without gaps, or ranks in row order (`"first"`). Missing values get `none`],
   [`rolling(agg, n)`], [an aggregation over the last `n` rows, e.g. `rolling(bb.mean("units"), 3)`; the first `n − 1` rows get `none`. Missing values are skipped as in `group-by` (a `sum` of nothing is 0), and time grows with the window size],
   [`fill-forward(col)`, `fill-backward(col)`], [fills each missing value with the last present value before it, or the next one after it],
-  [`cut(col, edges, labels: auto)`], [puts numbers into bins between ascending edges (`float.inf` is allowed): bins include their start, and the last also its end, as in `hist`. Gives labels such as `"[0, 50)"`, or the matching one of `labels`; values outside the edges give `none`],
+  [`cut(col, edges, labels: auto)`], [puts numbers into bins between ascending edges (`float.inf` is allowed): bins include their start, and the last also its end, as in `hist`. Gives labels such as `"[0, 50)"`, or the matching one of `labels`; values outside the edges give `none`. The labels become the column's levels, so the bins sort in order],
 )})
 
 #example(```
@@ -304,8 +329,8 @@ first), and give one value per row. With `mutate(by: …)` they restart for each
 
 #fn("group-by(t, ..keys, ..aggs)")[
   Computes one row per combination of the key columns, with one column per named
-  aggregation. Groups are sorted by their keys (missing keys last) when the keys can be
-  sorted; otherwise they keep first-seen order. With no keys, the whole frame is one group.
+  aggregation. Groups are sorted by their keys (missing keys last, `levels` respected) when
+  the keys can be sorted or have levels; otherwise they keep first-seen order. With no keys, the whole frame is one group.
 ]
 
 Aggregations skip missing values, and a result with no defined value (such as the mean of
@@ -366,7 +391,8 @@ $infinity$ and $-infinity$) is missing:
 #fn("concat(..frames)")[
   Stacks frames that have the same columns (in any order; the first frame's order is kept),
   e.g. one frame per month; `concat(..parts)` stacks an array of frames, and one frame comes
-  back as is. Integers and floats in one column become floats. It is not a pipe step.
+  back as is. Integers and floats in one column become floats. Levels come from the first
+  frame, where every stacked value fits them. It is not a pipe step.
 ]
 
 #fn("join(left, right, on: none, how: \"inner\", suffix: \"_right\")")[
@@ -408,6 +434,10 @@ $infinity$ and $-infinity$) is missing:
   `column` column and one column per variable. Each pair uses the rows where both values are
   present; the result is `none` with fewer than two such rows or when a column doesn't vary.
 ]
+#fn("cov(t, ..names)")[
+  Sample covariances (n − 1) between number columns, laid out as `corr`. Each pair uses the
+  rows where both values are present; the result is `none` with fewer than two such rows.
+]
 
 #example(```
 #let r = bb.corr(bb.mutate(sales, revenue: "units * price"))
@@ -418,7 +448,9 @@ $infinity$ and $-infinity$) is missing:
   Fits `y` as a linear function of the predictors by least squares, using the rows where every
   value is present. Returns a dictionary:
   - `coef`: estimates by name, e.g. `fit.coef.units` and `fit.coef.intercept`;
-  - `summary`: a frame with columns `term`, `estimate`, `std-error` and `t-value`;
+  - `summary`: a frame with columns `term`, `estimate`, `std-error`, `t-value` and
+    `p-value` (two-sided, from Student's t with n − k degrees of freedom, as R and
+    statsmodels report);
   - `r2`, `adj-r2`: the coefficient of determination and its adjusted form (`none` when `y`
     is constant and there is an intercept, or all zero without one). Without an intercept
     they use the uncentred total sum of squares, as R

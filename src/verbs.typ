@@ -1,4 +1,4 @@
-#import "frame.typ": fail, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, key-ids, groups-of, all-missing, unify-dates, label-of, type-name, check-times, numeric, sortable, no-named, expect-unique, is-date, midnight
+#import "frame.typ": fail, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, key-ids, groups-of, all-missing, unify-dates, label-of, type-name, check-times, numeric, sortable, no-named, expect-unique, value-key, in-type, level-pos, fits-levels, level-positions, merge-levels
 #import "agg.typ": is-agg, expect-input, count
 #import "formula.typ": is-formula, eval-formula
 #import "window.typ": is-op
@@ -53,7 +53,7 @@
   let names = names.pos()
   expect-columns("select", t, names)
   expect-unique("select", names)
-  make(names.map(n => (n, t.schema.at(n))).to-dict(), names.map(n => (n, t.cols.at(n))).to-dict(), t.n)
+  make(names.map(n => (n, t.schema.at(n))).to-dict(), names.map(n => (n, t.cols.at(n))).to-dict(), t.n, levels: t.levels)
 })
 
 /// Removes the named columns.
@@ -79,8 +79,53 @@
     t.schema.keys().zip(names).map(((k, n)) => (n, t.schema.at(k))).to-dict(),
     t.cols.keys().zip(names).map(((k, n)) => (n, t.cols.at(k))).to-dict(),
     t.n,
+    levels: t.levels.pairs().map(((k, l)) => (mapping.at(k, default: k), l)).to-dict(),
   )
 })
+
+#let set-levels(t, named) = {
+  if named.len() == 0 { fail("levels", "name the columns to order, e.g. levels(size: (\"S\", \"M\", \"L\"))") }
+  expect-columns("levels", t, named.keys())
+  let lv = t.levels
+  for (name, values) in named {
+    if values == none { _ = lv.remove(name, default: none); continue }
+    if type(values) != array or values.len() == 0 {
+      fail("levels", "the levels of " + repr(name) + " must be a non-empty array of values, e.g. (\"S\", \"M\", \"L\"), or none")
+    }
+    let (ty, c) = (t.schema.at(name), t.cols.at(name))
+    let vals = ()
+    for v in values {
+      // a fraction can't be a value of an int column
+      let fraction = ty == int and type(v) == float and calc.fract(v) != 0
+      if v == none or fraction or (type(v) != ty and not (type(v) in numeric and ty in numeric) and not all-missing(c)) {
+        fail("levels", "column " + repr(name) + " has type " + repr(ty) + ", but the level " + repr(v) + " has type " + type-name(v))
+      }
+      vals.push(in-type(ty, v))
+    }
+    if vals.map(type).dedup().len() > 1 { fail("levels", "the levels of " + repr(name) + " must all have one type") }
+    let pos = level-pos(vals)
+    if pos.len() != vals.len() { fail("levels", "the levels of " + repr(name) + " list a value twice") }
+    for (v, id) in c.zip(key-ids(t, (name,))) {
+      if v != none and id not in pos { fail("levels", "column " + repr(name) + " has the value " + repr(v) + ", which is not one of its levels") }
+    }
+    lv.insert(name, vals)
+  }
+  make(t.schema, t.cols, t.n, levels: lv)
+}
+
+/// Orders a column's values, written `column: (value, …)`, e.g.
+/// `levels(t, size: ("S", "M", "L"))`: `sort`, `group-by` and `pivot` then follow that
+/// order, and `value-counts` within equal counts. Every present value must be a level. `column: none` removes
+/// the order. Given only a frame, returns its levels as a dictionary.
+#let levels(..args) = {
+  let pos = args.pos()
+  if pos.len() == 1 and is-frame(pos.first()) {
+    if args.named().len() == 0 { pos.first().levels } else { set-levels(pos.first(), args.named()) }
+  } else if pos.len() == 0 {
+    if args.named().len() == 0 { fail("levels", "expected a frame, or for a pipe step the columns to order") }
+    t => { expect-frame("levels", t); set-levels(t, args.named()) }
+  } else { fail("levels", "expected a frame, then levels written column: (value, …)") }
+}
 
 /// Keeps the rows for which a condition is true: a formula such as `"units > 10"`, or a
 /// function `r => r.units > 10` of the row's values as a dictionary. A row where the formula
@@ -158,12 +203,16 @@
   }
   // only new and replaced columns are typed again; the rest keep their types
   let new = typed-results(t, build("mutate", added, t.n), cols.named().pairs().filter(((_, f)) => is-agg(f) or is-op(f)))
-  make(t.schema + new.schema, t.cols + new.cols, t.n)
+  // a replaced column keeps its levels while its values fit them; `cut` gives its bins as levels
+  let lv = merge-levels(t, new)
+  for (name, f) in cols.named() { if is-op(f) and f.levels != none { lv.insert(name, f.levels) } }
+  make(t.schema + new.schema, t.cols + new.cols, t.n, levels: lv)
 })
 
 /// Sorts rows by one or more columns, ascending or with `desc: true` descending; give one
 /// direction per key to mix them, e.g. `sort(t, "region", "units", desc: (false, true))`.
-/// Missing values go last either way; equal rows keep their order.
+/// Missing values go last either way; equal rows keep their order. A column with levels
+/// sorts in the order of its levels.
 #let sort = verb("sort", (t, ..keys, desc: false) => {
   no-named("sort", keys)
   let keys = keys.pos()
@@ -174,9 +223,9 @@
   }
   expect-columns("sort", t, keys)
   for k in keys {
-    if t.schema.at(k) not in sortable { fail("sort", "column " + repr(k) + " has type " + repr(t.schema.at(k)) + ", which can't be sorted") }
+    if t.schema.at(k) not in sortable and k not in t.levels { fail("sort", "column " + repr(k) + " has type " + repr(t.schema.at(k)) + ", which can't be sorted") }
   }
-  let cols = keys.map(k => t.cols.at(k))
+  let cols = keys.map(k => if k in t.levels { level-positions(t, k) } else { t.cols.at(k) })
   // Each row sorts by a flat key (flag, value, flag, value, …, ±index, index); flat
   // arrays compare about 100× faster than nested ones. Descending sorts ascending
   // with flags and index flipped, then reverses: values descend, missing values
@@ -266,13 +315,15 @@
   }
   let result = typed-results(t, build(fn, out, members.len()), aggs)
   for k in keys { result.schema.insert(k, t.schema.at(k)) } // keep key types even if every key is missing
-  if keys.len() > 0 and keys.all(k => t.schema.at(k) in sortable) { sort(result, ..keys) } else { result }
+  for k in keys { if k in t.levels { result.levels.insert(k, t.levels.at(k)) } }
+  if keys.len() > 0 and keys.all(k => t.schema.at(k) in sortable or k in t.levels) { sort(result, ..keys) } else { result }
 }
 
 /// Groups rows by the named key columns and computes one row per group,
 /// e.g. `group-by(t, "region", total: sum("revenue"), n: count())`.
 /// Groups are sorted by their keys (missing keys last) when every key column can be
-/// sorted (int, float, str, bool, datetime); otherwise they keep first-seen order.
+/// sorted (int, float, str, bool, datetime) or has levels, which set the order; otherwise
+/// they keep first-seen order.
 /// With no keys, the whole frame is one group.
 #let group-by = verb("group-by", (t, ..args) => group-impl("group-by", t, args.pos(), args.named()))
 
@@ -299,7 +350,8 @@
   let col-keys = (:)
   for k in t.cols.at(columns) { let id = key-of((k,)); if id not in col-keys { col-keys.insert(id, k) } }
   let ids = col-keys.keys()
-  if col-keys.values().all(k => type(k) in sortable) { ids = ids.sorted(key: id => col-keys.at(id)) }
+  if columns in t.levels { let pos = level-pos(t.levels.at(columns)); ids = ids.sorted(key: id => pos.at(value-key(col-keys.at(id)))) }
+  else if col-keys.values().all(k => type(k) in sortable) { ids = ids.sorted(key: id => col-keys.at(id)) }
   let labels = ids.map(id => label-of(col-keys.at(id)))
   let seen = index.map(k => (k, none)).to-dict()
   for l in labels {
@@ -331,6 +383,7 @@
   let out = index.zip(index-out).to-dict() + labels.zip(cells).to-dict()
   let result = build("pivot", out, n)
   for k in index { result.schema.insert(k, t.schema.at(k)) }
+  for k in index { if k in t.levels { result.levels.insert(k, t.levels.at(k)) } }
   for l in labels { if all-missing(result.cols.at(l)) { result.schema.insert(l, g.schema.at(vname)) } }
   result
 })
@@ -367,7 +420,7 @@
     added.insert(name, t.cols.at(name).map(v => if v == none { value } else { v }))
   }
   let new = build("fill-missing", added, t.n)
-  make(t.schema + new.schema, t.cols + new.cols, t.n)
+  make(t.schema + new.schema, t.cols + new.cols, t.n, levels: merge-levels(t, new))
 })
 
 /// Replaces values, written `column: mapping`: a dictionary from text to new values, e.g.
@@ -388,16 +441,13 @@
       m.pairs()
     } else if type(m) == array and m.all(p => type(p) == array and p.len() == 2) { m }
     else { fail("replace", "the mapping for " + repr(name) + " must be a dictionary, e.g. (N: \"North\"), or an array of (old, new) pairs, e.g. ((1, \"one\"),)") }
-    // keyed as `key-ids` keys the column: -0.0 as 0.0, a plain date as midnight
     let lookup = (:)
     for (old, new) in pairs {
       if old != none and type(old) != ty and not (type(old) in numeric and ty in numeric) and not all-missing(c) {
         fail("replace", "column " + repr(name) + " has type " + repr(ty) + ", but " + repr(old) + " has type " + type-name(old))
       }
-      // numbers in the column's type, so 1 finds 1.0 and 2.0 finds 2
-      let old = if ty == float and type(old) == int { float(old) }
-        else if ty == int and type(old) == float and calc.fract(old) == 0 and calc.abs(old) < 9e18 { int(old) } else { old }
-      let k = repr(if type(old) == float { old + 0.0 } else if type(old) == datetime and is-date(old) { midnight(old) } else { old })
+      let old = in-type(ty, old)
+      let k = value-key(old)
       if k in lookup { fail("replace", repr(old) + " is replaced twice in column " + repr(name)) }
       lookup.insert(k, new)
     }
@@ -409,7 +459,7 @@
     if changed { added.insert(name, out) }
   }
   let new = build("replace", added, t.n)
-  make(t.schema + new.schema, t.cols + new.cols, t.n)
+  make(t.schema + new.schema, t.cols + new.cols, t.n, levels: merge-levels(t, new))
 })
 
 /// Keeps the first row of each distinct combination of the named columns (all columns by
@@ -471,6 +521,7 @@
   if all-missing(result.cols.at(values-to)) and types.len() > 0 {
     result.schema.insert(values-to, if types.len() == 1 { types.first() } else { float })
   }
+  for k in ids { if k in t.levels { result.levels.insert(k, t.levels.at(k)) } }
   result
 })
 
@@ -532,6 +583,7 @@
   let pick(col, idx) = { let o = (); for i in idx { o.push(if i == none { none } else { col.at(i) }) }; o }
   let schema = (:)
   let cols = (:)
+  let lv = (:)
   for (k, c) in left.cols {
     // a full join's key values may all come from the right when the left keys are all missing
     let from-right = k in on and how == "full" and all-missing(c) and not all-missing(right.cols.at(rkey.at(k)))
@@ -542,6 +594,8 @@
     if k in on and how == "full" { let rc = right.cols.at(rkey.at(k)); for (n, (i, j)) in li.zip(ri).enumerate() { if i == none { vals.at(n) = rc.at(j) } } }
     if k in on and schema.at(k) == datetime { check-times("join", k, vals); vals = unify-dates(vals) }
     cols.insert(k, vals)
+    // a full join's keys from the right may fall outside the left's levels
+    if k in left.levels and (k not in on or fits-levels(left.levels.at(k), vals)) { lv.insert(k, left.levels.at(k)) }
   }
   for (k, c) in right.cols {
     if k in ron { continue }
@@ -549,8 +603,9 @@
     if name in cols { fail("join", "column " + repr(name) + " would appear twice; choose another suffix") }
     schema.insert(name, right.schema.at(k))
     cols.insert(name, pick(c, ri))
+    if k in right.levels { lv.insert(name, right.levels.at(k)) }
   }
-  make(schema, cols, li.len())
+  make(schema, cols, li.len(), levels: lv)
 }
 
 /// Joins two frames on key columns: `join(left, right, on: "id", how: "left")`. Keys with
@@ -605,10 +660,17 @@
     schema.insert(n, ty)
     cols.insert(n, vals)
   }
-  make(schema, cols, frames.map(f => f.n).sum())
+  // the first frame's levels (in the stacked column's type), where every stacked value fits them
+  let lv = (:)
+  for (k, l) in first.levels {
+    let l = l.map(v => in-type(schema.at(k), v))
+    if fits-levels(l, cols.at(k)) { lv.insert(k, l) }
+  }
+  make(schema, cols, frames.map(f => f.n).sum(), levels: lv)
 }
 
-/// Stacks frames with the same columns (in any order; the first frame's order is kept):
+/// Stacks frames with the same columns (in any order; the first frame's order is kept, and
+/// its levels where every stacked value fits them):
 /// `concat(jan, feb, mar)`, or `concat(..parts)` for an array of frames (one frame is
 /// returned as is). Integers and floats in one column become floats. It is not a pipe step.
 #let concat(..frames) = {
