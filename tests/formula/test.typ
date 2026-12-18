@@ -24,8 +24,18 @@
 // names with hyphens and non-ASCII letters work; other names need a function
 #let h = bb.from-cols((avg-w: (1, 2), größe: (3, 4), "unit price": (5, 6)))
 #assert.eq(bb.col(bb.mutate(h, x: "avg-w * größe"), "x"), (3, 8))
-#assert(catch(() => bb.mutate(t, x: "w-score")).contains("unknown variable: w-score")) // Typst reads one name
-#assert(catch(() => bb.mutate(t, x: "nope * 2")).contains("unknown variable: nope"))
+#assert(catch(() => bb.mutate(t, x: "w-score")).contains("put spaces around the minus: w - score.")) // Typst reads one name
+#assert(catch(() => bb.mutate(t, x: "nope * 2")).contains("the formula uses \"nope\", which is not a column. The columns are"))
+// typos and names a formula can't reach are named, with the columns
+#let tq = bb.from-cols((price: (1, 2), qty: (3, 4), "unit price": (5, 6), Region: ("a", "b")))
+#assert(catch(() => bb.mutate(tq, x: "price * qtty")).contains("\"qtty\", which is not a column. Did you mean \"qty\"? The columns are \"price\", \"qty\", \"unit price\", \"Region\"."))
+#assert(catch(() => bb.filter(tq, "region == \"a\"")).contains("Did you mean \"Region\"?"))
+#assert(catch(() => bb.mutate(tq, x: "unit * 2")).contains("use a function such as r => r.at(\"unit price\")"))
+#assert(catch(() => bb.mutate(tq, x: "price * rate")).contains("pass it with expr"))
+#assert(catch(() => bb.mutate(tq, x: bb.expr("price * rat", rate: 2))).contains("not a column or a value passed to expr. Did you mean \"rate\"?"))
+// names Typst defines, and names the formula binds itself, are left alone
+#assert.eq(bb.col(bb.mutate(tq, x: "calc.round(price / 3, digits: 2) + str(qty).len()"), "x"), (1.33, 1.67))
+#assert.eq(bb.col(bb.mutate(tq, x: "let r = 2; price * r"), "x"), (2, 4))
 
 // expr passes values from the document
 #let rate = 1.5
@@ -162,3 +172,11 @@
 #assert.eq(bb.col(bb.mutate(k, x: "(/* c */ score: w).score"), "x"), (1.0, 2.0, 3.0))
 #assert.eq(bb.col(bb.mutate(bb.from-cols((score: ("s", "t"), w: (1, 2))), x: "((score): w)"), "x"), ((s: 1), (t: 2)))
 #assert(catch(() => bb.filter(5)).contains("for a pipe step, a formula or function), found int"))
+// text without double quotes
+#assert(catch(() => bb.filter(tq, "Region == a")).contains("which is not a column. To compare with text, quote it with double quotes, e.g. Region == \"a\"."))
+#assert(catch(() => bb.filter(tq, "Region == 'x'")).contains("quote it with double quotes."))
+// std. and labels are no columns
+#assert.eq(bb.col(bb.mutate(tq, x: "std.calc.round(price / 3)"), "x"), (0.0, 1.0))
+#assert.eq(bb.col(bb.mutate(tq, x: "str(<foo>)"), "x"), ("foo", "foo"))
+#assert(catch(() => bb.mutate(tq, x: "qty-1")).contains("put spaces around the minus: qty - 1."))
+#assert(catch(() => bb.mutate(bb.head(tq, 0), x: "qtty")).contains("Did you mean \"qty\"?"))

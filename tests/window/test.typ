@@ -110,7 +110,7 @@
 #assert.eq(bb.schema(bb.mutate(bb.head(w2, 0), n: bb.row-number())).n, int)
 #assert(catch(() => bb.mutate(bb.from-cols((x: (3037000500, 3037000500))), p: bb.cumprod("x"))).contains("too large for an integer"))
 #assert(catch(() => bb.row-number("x")).contains("expected no arguments"))
-#assert(catch(() => bb.cummin("x", 2)).contains("expected col"))
+#assert(catch(() => bb.cummin("x", 2)).contains("expected a column name, e.g. cummin(\"x\")"))
 
 // interpolate
 #let gaps = bb.from-cols((x: (none, 1, none, none, 4, none), g: ("a", "a", "a", "b", "b", "b")))

@@ -501,6 +501,23 @@ fn write_value(buf: &mut Vec<u8>, value: &Value) -> Result<(), String> {
     ciborium::into_writer(value, buf).map_err(|e| e.to_string())
 }
 
+/// A csv error in the row numbering `read-csv` uses (the header is row 1). A row with the
+/// wrong number of fields usually has an extra delimiter or a quote that isn't closed.
+fn record_error(e: &csv::Error) -> String {
+    match e.kind() {
+        csv::ErrorKind::UnequalLengths { pos, expected_len, len } => {
+            let row = pos
+                .as_ref()
+                .map_or(String::new(), |p| format!("row {} ", p.record() + 1));
+            format!(
+                "{row}has {len} field{}, but the header has {expected_len} (look for an extra delimiter, or a quote that isn't closed)",
+                if *len == 1 { "" } else { "s" }
+            )
+        }
+        _ => e.to_string(),
+    }
+}
+
 /// Parse CSV (with a header row) into typed columns.
 ///
 /// Options (CBOR dict, all optional): `delimiter`, `na` (tokens meaning missing),
@@ -520,8 +537,8 @@ pub fn parse_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
     // All field text goes into one buffer, with one end offset per field (about
     // 4 bytes of overhead each), reading into a single reused record: peak memory
     // stays close to the input size. The reader is strict, so every record has
-    // `ncols` fields; csv errors are passed through unchanged (their line may point
-    // at blank lines before the bad row).
+    // `ncols` fields; a row with too few or too many is reported by its row number
+    // (see `record_error`), other csv errors are passed through.
     // Forced types for unknown columns are ignored here: `read-csv` reports them
     // after both engines finish, so the two engines fail in the same order.
     let ncols = names.len();
@@ -529,7 +546,7 @@ pub fn parse_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
     let mut ends: Vec<usize> = Vec::new();
     let mut nrows = 0;
     let mut record = csv::StringRecord::new();
-    while reader.read_record(&mut record).map_err(|e| e.to_string())? {
+    while reader.read_record(&mut record).map_err(|e| record_error(&e))? {
         for field in record.iter() {
             text.push_str(if opts.trim { field.trim() } else { field });
             ends.push(text.len());
@@ -571,7 +588,11 @@ pub fn parse_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
                 Some(s) => write_value(
                     &mut buf,
                     &parse_as(s, kind, &opts.rules).ok_or_else(|| {
-                        format!("column `{name}`, row {}: cannot read `{s}` as {}", i + 2, kind.name())
+                        format!(
+                            "column {name:?}, row {}: cannot read {s:?} as {} (give the column another type in schema, or add the value to na)",
+                            i + 2,
+                            kind.name()
+                        )
                     })?,
                 )?,
             }
@@ -856,7 +877,10 @@ mod tests {
         let cols = parse("zip\n007\n010\n", types("zip", "str")).unwrap();
         assert_eq!(cols[0].2[0], Value::Text("007".into()));
         let err = parse("n\n1\nx\n", types("n", "int")).unwrap_err();
-        assert_eq!(err, "column `n`, row 3: cannot read `x` as int");
+        assert_eq!(
+            err,
+            "column \"n\", row 3: cannot read \"x\" as int (give the column another type in schema, or add the value to na)"
+        );
         // unknown columns are reported by `read-csv`, after both engines run, and
         // don't affect the other columns
         assert_eq!(parse("s\nab\n", types("missing", "date")).unwrap()[0].1, "str");
@@ -864,7 +888,10 @@ mod tests {
         let cols = parse("n\n1\nNA\n", types("n", "int")).unwrap();
         assert_eq!(cols[0].2, vec![Value::Integer(1.into()), Value::Null]);
         let err = parse("d\n2024-01-01 10:00:00\n", types("d", "date")).unwrap_err();
-        assert_eq!(err, "column `d`, row 2: cannot read `2024-01-01 10:00:00` as date");
+        assert_eq!(
+            err,
+            "column \"d\", row 2: cannot read \"2024-01-01 10:00:00\" as date (give the column another type in schema, or add the value to na)"
+        );
         assert!(
             parse("n\n1\n", types("n", "decimal"))
                 .unwrap_err()
@@ -876,16 +903,27 @@ mod tests {
     fn row_numbers_skip_blank_lines_and_count_records() {
         let types = opt("types", Value::Map(vec![("n".into(), "int".into())]));
         let err = parse("n\n1\n\nx\n", types.clone()).unwrap_err();
-        assert_eq!(err, "column `n`, row 3: cannot read `x` as int");
+        assert_eq!(
+            err,
+            "column \"n\", row 3: cannot read \"x\" as int (give the column another type in schema, or add the value to na)"
+        );
         let err = parse("s,n\n\"a\nb\",1\nc,x\n", types).unwrap_err();
-        assert_eq!(err, "column `n`, row 3: cannot read `x` as int");
+        assert_eq!(
+            err,
+            "column \"n\", row 3: cannot read \"x\" as int (give the column another type in schema, or add the value to na)"
+        );
     }
 
     #[test]
-    fn csv_errors_pass_through() {
+    fn ragged_rows_are_reported_by_row() {
+        // a quoted line break makes one record of two lines: the short row is row 3
         let err = parse_csv(b"a,b\n1,\"a\nb\"\n3\n", &[]).unwrap_err();
-        assert!(err.contains("line: 4"), "{err}");
-        assert!(!err.contains("row"), "{err}");
+        assert_eq!(
+            err,
+            "row 3 has 1 field, but the header has 2 (look for an extra delimiter, or a quote that isn't closed)"
+        );
+        let err = parse_csv(b"a,b\n\n1,2,3\n", &[]).unwrap_err();
+        assert!(err.starts_with("row 2 has 3 fields,"), "{err}");
     }
 
     #[test]

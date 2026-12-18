@@ -95,7 +95,12 @@
   if args.pos().len() > 0 { fail("table", "extra cells can't be added; use named table() arguments only") }
   if type(format) != dictionary { fail("table", "format must be a dictionary of column name to function") }
   expect-columns("table", t, format.keys())
-  for (name, f) in format { if type(f) != function { fail("table", "format for " + repr(name) + " must be a function") } }
+  for (name, f) in format {
+    if type(f) != function { fail("table", "format for " + repr(name) + " must be a function, found " + type-name(f)) }
+    for (k, maker) in (("number", number), ("percent", percent)) {
+      if f == maker { fail("table", "format for " + repr(name) + " is bamboo." + k + " itself; call it to make a format, e.g. " + k + "() or " + k + "(digits: 2)") }
+    }
+  }
   if digits != none and (type(digits) != int or digits < 0) { fail("table", "digits must be a non-negative integer or none") }
   if max-rows != none and (type(max-rows) != int or max-rows < 0) { fail("table", "max-rows must be a non-negative integer or none") }
 
@@ -125,7 +130,7 @@
     for (name, a) in totals {
       if name == group { fail("table", "the group column isn't shown, so it can't have a total") }
       if name == names.first() and type(a) in (str, content) { label = a; continue }
-      if not is-agg(a) { fail("table", "the total for " + repr(name) + " must be an aggregation such as bamboo.sum(\"x\")" + if name == names.first() { ", or its label" } else { "" }) }
+      if not is-agg(a) { fail("table", "the total for " + repr(name) + " must be an aggregation such as bamboo.sum(\"x\")" + if name == names.first() { ", or its label" } else { "" } + ", found " + type-name(a) + if type(a) == function { " (call it: " + repr(a) + "(\"x\"), not " + repr(a) + ")" } else { "" }) }
       expect-input("table", t, a)
     }
     let cells = names.zip(fmts).map(((n, f)) => {

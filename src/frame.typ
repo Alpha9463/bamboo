@@ -22,14 +22,55 @@
 // `names` is a short list of argument names, so `dedup` (quadratic) is fine here.
 #let expect-unique(fn, names, what: "a column") = if names.dedup().len() != names.len() { fail(fn, what + " is listed twice") }
 
+// The column-name argument of an aggregation or column operation, checked for two common
+// slips: a frame first (as in pandas), or the function itself given to mutate, which then
+// calls it with a row.
+#let check-col-arg(fn, x) = {
+  if is-frame(x) {
+    fail(fn, "takes a column name, not a frame: bamboo." + fn + "(\"x\") describes the column, and a verb such as group-by or mutate applies it to a frame")
+  }
+  if type(x) == dictionary and "__agg" not in x and "__bamboo-op" not in x {
+    fail(fn, "got a row of values instead of a column name; write e.g. new: bamboo." + fn + "(\"x\"), not new: bamboo." + fn)
+  }
+}
+
 #let expect-frame(fn, x) = if not is-frame(x) {
   fail(fn, "expected frame, found " + type-name(x))
 }
 
+// The number of single-character edits between two short strings (for "did you mean").
+#let edits(a, b) = {
+  let (a, b) = (a.clusters(), b.clusters())
+  let row = range(b.len() + 1)
+  for (i, x) in a.enumerate() {
+    let next = (i + 1,)
+    for (j, y) in b.enumerate() {
+      next.push(calc.min(row.at(j + 1) + 1, next.at(j) + 1, row.at(j) + if x == y { 0 } else { 1 }))
+    }
+    row = next
+  }
+  row.last()
+}
+
+// The names close to a mistyped one: the same but for case, `-`, `_` and spaces, or a
+// letter or two off.
+#let near-names(name, names) = {
+  let squash(x) = lower(x).replace(regex("[-_ ]"), "")
+  names.filter(c => squash(c) == squash(name) or edits(c, name) <= calc.min(2, calc.quo(name.len(), 3)))
+}
+
+// Column names for a message, quoted; a wide frame's list is cut short.
+#let column-list(cols) = {
+  let shown = cols.slice(0, calc.min(cols.len(), 30)).map(repr).join(", ", default: "none")
+  if cols.len() > 30 { shown + " and " + str(cols.len() - 30) + " more" } else { shown }
+}
+
 #let expect-columns(fn, t, names) = for n in names {
-  if type(n) != str { fail(fn, "column names must be strings, found " + type-name(n)) }
+  if type(n) != str { fail(fn, "column names must be strings, found " + type-name(n) + if type(n) == array { "; to pass an array of names, spread it: " + fn + "(t, ..names)" } else { "" }) }
   if n not in t.cols {
-    fail(fn, "no column named " + repr(n) + " (columns: " + t.cols.keys().map(repr).join(", ", default: "none") + ")")
+    let near = near-names(n, t.cols.keys())
+    fail(fn, "no column named " + repr(n) + if near.len() > 0 { "; did you mean " + near.map(repr).join(" or ") + "?" } else { "" }
+      + " (columns: " + column-list(t.cols.keys()) + ")")
   }
 }
 
@@ -72,7 +113,15 @@
   if types.len() == 0 { str }
   else if types.len() == 1 { types.first() }
   else if types.len() == 2 and int in types and float in types { float }
-  else { fail(fn, "column " + repr(name) + " mixes " + types.map(repr).join(" and ")) }
+  else {
+    // the first row of each type, so the odd value can be found
+    let firsts = ()
+    for (i, v) in values.enumerate() {
+      if v != none and type(v) not in firsts.map(((ty, _)) => ty) { firsts.push((type(v), "row " + str(i + 1) + ": " + repr(v))) }
+    }
+    fail(fn, "column " + repr(name) + " mixes " + types.map(repr).join(" and ") + " (" + firsts.map(((_, s)) => s).join(", ") + ")"
+      + if fn == "replace" { "; values not in the mapping are kept, so map every value or convert the column first" } else { "" })
+  }
 }
 
 // A row's key as a string, for grouping and joining. -0.0 is the same key as 0.0,

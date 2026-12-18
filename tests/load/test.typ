@@ -48,20 +48,20 @@
 #assert(catch(() => bb.read-csv("typed.csv")).contains("pass path(\"typed.csv\")"))
 #for engine in ("plugin", "typst") {
   let msg = catch(() => bb.read-csv(bytes("n\n1\nx\n"), schema: (n: int), engine: engine))
-  assert(msg.contains("bamboo.read-csv: column `n`, row 3: cannot read `x` as int"), message: engine + ": " + msg)
+  assert(msg.contains("bamboo.read-csv: column \"n\", row 3: cannot read \"x\" as int"), message: engine + ": " + msg)
   let msg = catch(() => bb.read-csv(bytes("n\n1\n"), schema: (nope: int), engine: engine))
-  assert(msg.contains("no column named `nope`"), message: engine + ": " + msg)
+  assert(msg.contains("no column named \"nope\" (columns: \"n\")"), message: engine + ": " + msg)
   let msg = catch(() => bb.read-csv(bytes("a,a\n1,2\n"), engine: engine))
   assert(msg.contains("duplicate column names: \"a\""), message: engine + ": " + msg)
 }
 // Both engines report problems in the same order: values, then duplicates, then schema names.
 #for engine in ("plugin", "typst") {
   let msg = catch(() => bb.read-csv(bytes("a\nx\n"), schema: (a: int, zz: str), engine: engine))
-  assert(msg.contains("cannot read `x` as int"), message: engine + ": " + msg)
+  assert(msg.contains("cannot read \"x\" as int"), message: engine + ": " + msg)
   let msg = catch(() => bb.read-csv(bytes("a,a\n1,2\n"), schema: (zz: str), engine: engine))
   assert(msg.contains("duplicate column names"), message: engine + ": " + msg)
   let msg = catch(() => bb.read-csv(bytes("d\n2024-01-01 10:00:00\n"), schema: (d: "date"), engine: engine))
-  assert(msg.contains("cannot read `2024-01-01 10:00:00` as date"), message: engine + ": " + msg)
+  assert(msg.contains("cannot read \"2024-01-01 10:00:00\" as date"), message: engine + ": " + msg)
 }
 #assert(catch(() => bb.read-csv(bytes("a\n"), engine: "fast")).contains("engine must be"))
 #assert(catch(() => bb.read-csv(bytes("a\n"), delimiter: ";;")).contains("delimiter"))
@@ -95,12 +95,12 @@
 // digits only also read as numbers, which are detected first, so force the type
 #assert.eq(bb.schema(both("d\n20240105\n", date-format: "[year][month][day]")).d, int)
 #assert.eq(bb.col(both("d\n20240105\n2024015\n", date-format: "[year][month][day]", schema: (d: "date")), "d"), (datetime(year: 2024, month: 1, day: 5), datetime(year: 2024, month: 1, day: 5)))
-#assert(catch(() => bb.read-csv(bytes("d\n202415\n"), date-format: "[year][month][day]", schema: (d: "date"))).contains("cannot read `202415` as date")) // month takes exactly 2 digits here, so not 2024-1-5
-#assert(catch(() => bb.read-csv(bytes("d\n202415\n"), engine: "typst", date-format: "[year][month][day]", schema: (d: "date"))).contains("cannot read `202415` as date"))
+#assert(catch(() => bb.read-csv(bytes("d\n202415\n"), date-format: "[year][month][day]", schema: (d: "date"))).contains("cannot read \"202415\" as date")) // month takes exactly 2 digits here, so not 2024-1-5
+#assert(catch(() => bb.read-csv(bytes("d\n202415\n"), engine: "typst", date-format: "[year][month][day]", schema: (d: "date"))).contains("cannot read \"202415\" as date"))
 #assert.eq(bb.col(both("d\nmonth 3, day 1, 2025\n", delimiter: ";", date-format: "month [month], day [day], [year]"), "d"), (datetime(year: 2025, month: 3, day: 1),))
 #assert.eq(bb.col(both("d\n3/1/2025\n", date-format: "[month]/[day]/[year]", schema: (d: "datetime")), "d"), (datetime(year: 2025, month: 3, day: 1, hour: 0, minute: 0, second: 0),))
-#assert(catch(() => bb.read-csv(bytes("d\n3/1/2025 1:00\n"), date-format: "[month]/[day]/[year] [hour]:[minute]", schema: (d: "date"))).contains("cannot read `3/1/2025 1:00` as date"))
-#assert(catch(() => bb.read-csv(bytes("d\n3/1/2025 1:00\n"), engine: "typst", date-format: "[month]/[day]/[year] [hour]:[minute]", schema: (d: "date"))).contains("cannot read `3/1/2025 1:00` as date"))
+#assert(catch(() => bb.read-csv(bytes("d\n3/1/2025 1:00\n"), date-format: "[month]/[day]/[year] [hour]:[minute]", schema: (d: "date"))).contains("cannot read \"3/1/2025 1:00\" as date"))
+#assert(catch(() => bb.read-csv(bytes("d\n3/1/2025 1:00\n"), engine: "typst", date-format: "[month]/[day]/[year] [hour]:[minute]", schema: (d: "date"))).contains("cannot read \"3/1/2025 1:00\" as date"))
 // option errors
 #assert(catch(() => bb.read-csv(bytes("a\n"), date-format: "[month]/[day]")).contains("needs [year], [month] and [day], once each"))
 #assert(catch(() => bb.read-csv(bytes("a\n"), date-format: "[year]-[month]-[day] [weekday]")).contains("unknown component [weekday]"))
@@ -152,3 +152,12 @@
 #assert.eq(both("x\ty\r\n\"1\t2\"\t3\r\n", names: ("a", "b"), delimiter: "\t"), bb.from-cols((a: ("1\t2",), b: (3,))))
 #assert.eq(both("t\ra,b\r\"p\nq\",1\r", skip: 1), bb.from-cols((a: ("p\nq",), b: (1,))))
 #assert.eq(both("a,b\r#c,d\r\"p\nq\",1\r", comment: "#"), bb.from-cols((a: ("p\nq",), b: (1,))))
+// rows with the wrong number of fields, and schema typos
+#assert(catch(() => bb.read-csv(bytes("a,b\n\n1,2\n3,4,5\n"))).contains("bamboo.read-csv: row 3 has 3 fields, but the header has 2 (look for an extra delimiter, or a quote that isn't closed)"))
+#assert(catch(() => bb.read-csv(bytes("a,b\n\"1,2\n3,4\n"))).contains("row 2 has 1 field, but"))
+#assert(catch(() => bb.read-csv(bytes("price\n1\n"), schema: (Price: "float"))).contains("schema: no column named \"Price\"; did you mean \"price\"?"))
+#assert(catch(() => bb.read-csv("a,b\n1,2")).contains("got CSV text, not a file name"))
+#assert(catch(() => bb.read-csv(bytes("a\n1\n"), na: "NA")).contains("e.g. na: (\"NA\",) with the comma"))
+// ragged rows count rows as read-csv does, after skipped and comment lines
+#assert(catch(() => bb.read-csv(bytes("title\n# note\na,b\n1,2\n3\n"), skip: 1, comment: "#")).contains("row 3 has 1 field"))
+#assert(catch(() => bb.read-csv(bytes("1,2\n3\n"), header: false, names: ("a", "b"))).contains("row 3 has 1 field"))

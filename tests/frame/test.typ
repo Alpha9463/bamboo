@@ -24,6 +24,7 @@
 #assert(catch(() => bb.from-cols((x: 1))).contains("must be an array"))
 #assert(catch(() => bb.from-rows((1,))).contains("row 1 is int"))
 #assert(catch(() => bb.col(t, "z")).contains("no column named \"z\" (columns: \"x\", \"y\", \"s\")"))
+#assert(catch(() => bb.col(t, "S")).contains("no column named \"S\"; did you mean \"s\"? (columns:"))
 
 // A column mixing dates and datetimes holds datetimes; plain dates become midnight.
 #let dt = bb.from-cols((d: (datetime(year: 2024, month: 1, day: 2), datetime(year: 2024, month: 1, day: 1, hour: 3, minute: 0, second: 0))))

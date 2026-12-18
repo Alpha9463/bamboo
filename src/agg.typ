@@ -1,4 +1,4 @@
-#import "frame.typ": fail, type-name, numeric, sortable, expect-columns, all-missing, int-lo, int-hi
+#import "frame.typ": fail, type-name, check-col-arg, numeric, sortable, expect-columns, all-missing, int-lo, int-hi
 #import "dist.typ": t-quantile
 
 // An aggregation for `group-by`: the column it reads (`none`: the whole group)
@@ -8,6 +8,7 @@
 // `col` is a column name; with `multi: true`, an array of names (the aggregation then gets
 // one array of values per row, see `input-of`); with `rows: true`, none (it gets row numbers).
 #let make-agg(fn, col, reduce, needs: none, gives: none, multi: false, rows: false) = {
+  if not multi { check-col-arg(fn, col) }
   if multi { for c in col { if type(c) != str { fail(fn, "the column names must be strings, found " + type-name(c)) } } }
   else if type(col) != str and not (rows and col == none) { fail(fn, "the column name must be a string, found " + type-name(col)) }
   // a result with no defined value (NaN, e.g. the mean of ∞ and −∞) is missing
@@ -18,8 +19,11 @@
 // The positional arguments of an aggregation, checked: `names` lists them, e.g. ("col", "q").
 #let agg-args(fn, args, ..names) = {
   let names = names.pos()
+  for x in args.pos() { check-col-arg(fn, x) }
   if args.named().len() > 0 or args.pos().len() != names.len() {
-    fail(fn, "expected " + names.join(" and ") + " as unnamed argument" + if names.len() > 1 { "s" } else { "" } + ", e.g. " + fn + "(\"x\"" + if names.len() > 1 { ", …" } else { "" } + ")")
+    let what = (col: "a column name", q: "a quantile from 0 to 1", weights: "a column of weights", f: "a function of the values")
+    let example = (col: "\"x\"", q: "0.9", weights: "\"w\"", f: "vs => vs.len()")
+    fail(fn, "expected " + names.map(n => what.at(n, default: n)).join(" and ") + if args.named().len() > 0 { ", without names" } else { "" } + ", e.g. " + fn + "(" + names.map(n => example.at(n, default: "…")).join(", ") + ")")
   }
   args.pos()
 }
@@ -128,7 +132,7 @@
 #let quantile(..args) = {
   let (col, q) = agg-args("quantile", args, "col", "q")
   if type(q) not in numeric or (type(q) == float and q != q) or q < 0 or q > 1 {
-    fail("quantile", "q must be a number from 0 to 1")
+    fail("quantile", "q must be a number from 0 to 1, found " + repr(q))
   }
   make-agg("quantile", col, vs => quantile-of(vs, float(q)), needs: numeric, gives: float)
 }

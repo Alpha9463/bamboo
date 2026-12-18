@@ -100,7 +100,11 @@
     mapping.insert(old, new)
   }
   let names = t.cols.keys().map(k => mapping.at(k, default: k))
-  if names.dedup().len() != names.len() { fail("rename", "the new names would duplicate a column") }
+  if names.dedup().len() != names.len() {
+    let clash = names.filter(n => names.filter(m => m == n).len() > 1).first()
+    let from = t.cols.keys().filter(k => mapping.at(k, default: k) == clash and k != clash)
+    fail("rename", "renaming " + from.map(repr).join(" and ") + " to " + repr(clash) + " would give two columns named " + repr(clash) + if clash in t.cols and clash not in mapping { "; drop or rename " + repr(clash) + " first" } else { "" })
+  }
   make(
     t.schema.keys().zip(names).map(((k, n)) => (n, t.schema.at(k))).to-dict(),
     t.cols.keys().zip(names).map(((k, n)) => (n, t.cols.at(k))).to-dict(),
@@ -223,7 +227,14 @@
         per-group(input-of(t, f), if is-op(f) { f.compute } else { vs => ((f.reduce)(vs),) * vs.len() })
       }
       else if type(f) == array and f.len() == t.n { f }
-      else { fail("mutate", "column " + repr(name) + " must be a formula, a function, an aggregation, a column operation or an array of " + str(t.n) + " values") })
+      else {
+        let found = if type(f) == array { "an array of " + str(f.len()) + " values" }
+          else if type(f) == dictionary and f.len() > 0 and f.keys().all(k => type(f.at(k)) == dictionary and (is-agg(f.at(k)) or is-op(f.at(k)))) { "a dictionary of operations (spread each() into mutate: mutate(t, ..each(...)))" }
+          else if type(f) in (int, float, str, bool, none) { type-name(f) + " " + repr(f) }
+          else { type-name(f) }
+        let hint = if type(f) in (int, float, str, bool, content) { "; for one value on every row, use a formula such as " + (if name.match(regex("^[\p{XID_Start}_][\p{XID_Continue}-]*$")) != none { name } else { "new" }) + ": \"1\"" } else { "" }
+        fail("mutate", "column " + repr(name) + " must be a formula, a function, an aggregation, a column operation or an array of " + str(t.n) + " values, found " + found + hint)
+      })
   }
   // only new and replaced columns are typed again; the rest keep their types
   let new = typed-results(t, build("mutate", added, t.n), cols.named().pairs().filter(((_, f)) => is-agg(f) or is-op(f)))
@@ -291,7 +302,7 @@
 #let count-arg(fn, n) = {
   if n.pos().len() > 1 { fail(fn, "expected at most one row count") }
   let n = n.pos().at(0, default: 5)
-  if type(n) != int or n < 0 { fail(fn, "the row count must be a non-negative integer") }
+  if type(n) != int or n < 0 { fail(fn, "the row count must be a non-negative integer, found " + repr(n)) }
   n
 }
 
@@ -334,7 +345,10 @@
   if aggs.len() == 0 { fail(fn, "name at least one aggregation, e.g. total: bamboo.sum(\"x\")") }
   for (name, a) in aggs {
     if is-op(a) { fail(fn, repr(name) + ": " + a.name + " is a column operation, which gives one value per row; use it in mutate") }
-    if not is-agg(a) { fail(fn, repr(name) + " must be an aggregation such as bamboo.sum(\"x\"), found " + type-name(a)) }
+    if not is-agg(a) {
+      if name == "by" and type(a) in (str, array) { fail(fn, fn + " takes the key columns without a name: " + fn + "(t, \"region\", n: count()), not by: \"region\"") }
+      fail(fn, repr(name) + " must be an aggregation such as bamboo.sum(\"x\"), found " + type-name(a) + if type(a) == function { " (call it: " + repr(a) + "(\"x\"), not " + repr(a) + ")" } else { "" })
+    }
     if name in keys { fail(fn, repr(name) + " is already a key column") }
     expect-input(fn, t, a)
   }
@@ -414,7 +428,7 @@
   no-named("pivot", index)
   let index = index.pos()
   if type(columns) != str { fail("pivot", "columns must name the column whose values become new columns, e.g. columns: \"year\"") }
-  if not is-agg(value) { fail("pivot", "value must be an aggregation, e.g. value: bamboo.sum(\"sales\")") }
+  if not is-agg(value) { fail("pivot", "value must be an aggregation, e.g. value: bamboo.sum(\"sales\"), found " + type-name(value) + if type(value) == function { " (call it: " + repr(value) + "(\"sales\"), not " + repr(value) + ")" } else { "" }) }
   expect-columns("pivot", t, index + (columns,))
   if columns in index { fail("pivot", repr(columns) + " can't be both an index column and the columns column") }
   expect-unique("pivot", index, what: "an index column")

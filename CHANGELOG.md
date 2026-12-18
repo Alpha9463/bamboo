@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `t-test` (one-sample, or two groups with Welch's or the pooled test) and `chisq-test` (independence of two columns), matching SciPy.
 - A Recipes section in the manual: JSON data, text and date formulas, categories from conditions, shares of a group, the top row of each group.
 
+### Changed
+
+- A formula that uses a name that is no column now fails with a bamboo error naming it, suggesting a close column (`qtty` → `qty`, `region` → `Region`) and listing the columns; it also explains `w-score` (one name to Typst) and columns whose names a formula can't use. "No column named" errors suggest close names too. The check runs even on an empty frame, where a mistyped formula used to give no rows and no error.
+- Clearer errors for common slips: an aggregation or column operation given without calling it (`total: sum`) or given a frame (`sum(t, "x")`), `by:` in `group-by`, an array of names that should be spread, a format maker given uncalled (`format: (x: number)`), CSV text passed to `read-csv`, and `na: "NA"`. Errors now show the value that was wrong (a `mutate` value, a row count, a quantile), the rows where a column mixes types, which rename clashes, and close names for a `schema` typo.
+- `read-csv`: a row with the wrong number of fields is reported by its row number with a hint (an extra delimiter or an unclosed quote), and errors quote names and values as `"x"` rather than `` `x` ``.
+
 ## 0.2.0 - 2026-12-14
 
 ### Added

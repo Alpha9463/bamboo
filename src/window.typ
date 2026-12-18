@@ -1,6 +1,6 @@
 // Column operations for `mutate`: each sees a whole column (one group at a time with
 // `by:`), in row order, and gives one value per row.
-#import "frame.typ": fail, type-name, numeric, sortable, label-of, int-lo, int-hi
+#import "frame.typ": fail, type-name, check-col-arg, numeric, sortable, label-of, int-lo, int-hi
 #import "agg.typ": is-agg, agg-args, quantile-sorted, present, variance-of
 
 #let op-tag = "bamboo-column-op/1"
@@ -10,6 +10,7 @@
 // `name` (default `fn`) everywhere else. `levels` orders the result's values (see `levels`).
 // `multi` and `rows` are as for `make-agg`: an array of names, or none for row numbers.
 #let make-op(fn, col, compute, needs: none, gives: none, name: none, levels: none, multi: false, rows: false) = {
+  if not multi { check-col-arg(fn, col) }
   if multi { for c in col { if type(c) != str { fail(fn, "the column names must be strings, found " + type-name(c)) } } }
   else if type(col) != str and not (rows and col == none) { fail(fn, "the column name must be a string, found " + type-name(col)) }
   (__bamboo-op: op-tag, fn: fn, name: if name == none { fn } else { name }, col: col, compute: compute, needs: needs, gives: gives, levels: levels)
@@ -20,11 +21,12 @@
 // A column name and an optional row count (default 1), e.g. lag("x") or lag("x", 2).
 #let col-and-n(fn, args) = {
   let pos = args.pos()
+  for x in pos { check-col-arg(fn, x) }
   if args.named().len() > 0 or pos.len() not in (1, 2) {
     fail(fn, "expected a column name and optionally a row count, e.g. " + fn + "(\"x\") or " + fn + "(\"x\", 2)")
   }
   let n = pos.at(1, default: 1)
-  if type(n) != int or n < 1 { fail(fn, "the row count must be a positive integer") }
+  if type(n) != int or n < 1 { fail(fn, "the row count must be a positive integer, found " + repr(n)) }
   (pos.first(), n)
 }
 
@@ -130,7 +132,7 @@
 #let rolling(..args) = {
   let pos = args.pos()
   if args.named().len() > 0 or pos.len() != 2 or not is-agg(pos.first()) {
-    fail("rolling", "expected an aggregation and a window size, e.g. rolling(bb.mean(\"x\"), 3)")
+    fail("rolling", "expected an aggregation and a window size, e.g. rolling(bb.mean(\"x\"), 3)" + if type(pos.at(0, default: none)) == function { "; call the aggregation: mean(\"x\"), not mean" } else { "" })
   }
   let (a, n) = pos
   if a.col == none { fail("rolling", "the aggregation must name a column, e.g. count(\"x\")") }
@@ -168,6 +170,7 @@
 /// The labels become the column's levels, so sorting and grouping keep the bins in order.
 #let cut(..args, labels: auto) = {
   let pos = args.pos()
+  for x in pos { check-col-arg("cut", x) }
   if args.named().len() > 0 or pos.len() != 2 {
     fail("cut", "expected a column name and an array of bin edges, e.g. cut(\"age\", (0, 18, 65))")
   }
@@ -285,6 +288,7 @@
 /// names the bins and becomes the column's levels, as in `cut`.
 #let qcut(..args, labels: auto) = {
   let pos = args.pos()
+  for x in pos { check-col-arg("qcut", x) }
   if args.named().len() > 0 or pos.len() != 2 {
     fail("qcut", "expected a column name and a number of bins, e.g. qcut(\"x\", 4)")
   }
@@ -382,6 +386,7 @@
 /// and then group by `"month"`.
 #let period(..args) = {
   let pos = args.pos()
+  for x in pos { check-col-arg("period", x) }
   if args.named().len() > 0 or pos.len() != 2 {
     fail("period", "expected a column name and a unit, e.g. period(\"date\", \"month\")")
   }
@@ -433,6 +438,7 @@
 // Column names for a row-wise op: at least one, as separate arguments.
 #let row-cols(fn, args) = {
   let cols = args.pos()
+  for x in cols { check-col-arg(fn, x) }
   if args.named().len() > 0 or cols.len() == 0 or cols.any(c => type(c) != str) {
     fail(fn, "expected column names, e.g. " + fn + "(\"q1\", \"q2\", \"q3\") (spread an array with ..)")
   }

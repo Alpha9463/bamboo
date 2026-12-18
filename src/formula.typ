@@ -1,5 +1,5 @@
 // Formulas: Typst code over column names, run once per row, e.g. "price * qty".
-#import "frame.typ": fail, type-name
+#import "frame.typ": fail, type-name, near-names, column-list
 
 #let formula-tag = "bamboo-formula/1"
 
@@ -78,6 +78,42 @@
   (__bamboo-formula: formula-tag, code: code-of("expr", args.pos().first()), vars: args.named())
 }
 
+// Fails, naming the column, when the formula uses a name that is no column, no value passed
+// to expr and nothing Typst defines; otherwise Typst's "unknown variable" error would point
+// into bamboo's code.
+// shortcut: formulas that bind names of their own (let, for, import, closures) aren't
+// checked and get Typst's own error; parse their bindings if that proves common.
+#let check-names(fn, t, exact, code-names, vars) = {
+  if exact.match(regex("\b(let|for|import)\b|=>")) != none { return }
+  let known = dictionary(std)
+  for name in code-names.dedup() {
+    if name in t.cols or name in vars or name in known or name in keywords or name in ("_", "std") { continue }
+    let cols = t.cols.keys()
+    let parts = name.split("-")
+    // `w-score` or `qty-1` is one name to Typst; starting with a column, a subtraction was meant
+    let minus = parts.len() > 1 and (parts.first() in t.cols or parts.first() in vars) and parts.slice(1).all(x => x in t.cols or x in vars or x.match(regex("^[0-9]+$")) != none)
+    let near = if minus { () } else { near-names(name, cols + vars.keys()) }
+    let msg = "the formula uses " + repr(name) + ", which is not a column" + if vars.len() > 0 { " or a value passed to expr" } else { "" } + "."
+    // text written without double quotes, as in SQL (`'N'`) or by mistake (`region == N`)
+    let text-col = t.cols.keys().find(c => t.schema.at(c) == str and name in t.cols.at(c))
+    if text-col != none or exact.contains("'") {
+      msg += " To compare with text, quote it with double quotes" + if text-col != none and text-col.match(ident-re) != none { ", e.g. " + text-col + " == \"" + name + "\"" } else { "" } + "."
+    }
+    if minus { msg += " Typst reads a name with - in it as one name; to subtract, put spaces around the minus: " + parts.join(" - ") + "." }
+    if near.len() > 0 { msg += " Did you mean " + near.map(repr).join(" or ") + "?" }
+    // a name with a space or a Typst word in it can only be reached from a function
+    let odd = cols.filter(c => c.match(ident-re) == none or c in keywords)
+    let part = odd.filter(c => name in c.split(regex("[^\\p{XID_Continue}-]+")))
+    if part.len() > 0 {
+      let c = part.first()
+      msg += " A column named " + repr(c) + " can't be used in a formula; use a function such as r => r.at(" + repr(c) + ")."
+    }
+    msg += if cols.len() == 0 { " The frame has no columns." } else { " The columns are " + column-list(cols) + "." }
+    if vars.len() == 0 and near.len() == 0 and part.len() == 0 and not minus and text-col == none and not exact.contains("'") { msg += " To use a value from your document, pass it with expr, e.g. expr(`x * rate`, rate: 1.2)." }
+    fail(fn, msg)
+  }
+}
+
 // Evaluates a formula for every row and returns the values. A row with a missing value in any
 // column the formula names gives `missing`. One closure, built by `eval`, is mapped over only
 // the columns the formula names, which is cheaper than the per-row dictionaries of `rows`.
@@ -85,6 +121,8 @@
   let (code, vars) = if type(f) == dictionary { (f.code, f.vars) } else { (code-of(fn, f), (:)) }
   if code.trim() == "" { fail(fn, "the formula is empty") }
   let (exact, rest) = split-code(code)
+  // labels such as <intro> name no variable; blanked to the same length, so positions hold
+  exact = exact.replace(regex("<[\p{XID_Continue}_.:-]+>"), m => " " * m.text.len())
   // in code, a name right after `(` or `,` and before a colon is an argument name or dictionary
   // key, not a variable (elsewhere, e.g. `show name: ...` or `(a + name: 1)`, it is a use)
   let is-key(m) = exact.slice(m.end).match(key-re) != none and exact.slice(0, m.start).match(pair-start-re) != none
@@ -102,6 +140,7 @@
   for k in used {
     if k in vars { fail(fn, repr(k) + " is both a column and a value passed to expr; rename one") }
   }
+  check-names(fn, t, exact, code-names, vars)
   if t.n == 0 { return () }
   // a closure, as below, so `return` works the same with or without columns
   if used.len() == 0 { return (eval("() => {" + code + "\n}", scope: vars)(),) * t.n }

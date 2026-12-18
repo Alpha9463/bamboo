@@ -101,8 +101,8 @@
 // A sum that fits is exact even with huge parts; one that doesn't is an error.
 #assert.eq(bb.col(bb.group-by(bb.from-cols((x: (5000000000000000000, -5000000000000000000, 7))), s: bb.sum("x")), "s"), (7,))
 // Aggregations check their arguments and need names.
-#assert(catch(() => bb.quantile("x")).contains("bamboo.quantile: expected col and q"))
-#assert(catch(() => bb.sum()).contains("bamboo.sum: expected col"))
+#assert(catch(() => bb.quantile("x")).contains("bamboo.quantile: expected a column name and a quantile from 0 to 1, e.g. quantile(\"x\", 0.9)"))
+#assert(catch(() => bb.sum()).contains("bamboo.sum: expected a column name, e.g. sum(\"x\")"))
 #assert(catch(() => bb.group-by(t, "region", bb.count())).contains("bamboo.group-by: aggregations need names, e.g. n: bamboo.count()"))
 // Quantiles next to -inf too, and an exact 64-bit sum at the limit.
 #assert.eq(bb.col(bb.group-by(bb.from-cols((x: (-float.inf, 1.0))), m: bb.median("x")), "m"), (-float.inf,))
@@ -111,12 +111,12 @@
 #assert.eq(bb.col(bb.group-by(bb.from-cols((x: (9223372036854775806, 1))), s: bb.sum("x")), "s"), (9223372036854775807,))
 #assert(catch(() => bb.group-by(bb.from-cols((x: (9223372036854775807, 1))), s: bb.sum("x"))).contains("is too large for an integer"))
 #assert.eq(bb.col(bb.group-by(bb.from-cols((x: (-9223372036854775807, -1))), s: bb.sum("x")), "s"), (-9223372036854775807 - 1,))
-#assert(catch(() => bb.quantile(q: 0.5, "x")).contains("expected col and q as unnamed arguments"))
+#assert(catch(() => bb.quantile(q: 0.5, "x")).contains("expected a column name and a quantile from 0 to 1, without names, e.g. quantile(\"x\", 0.9)"))
 #assert.eq(bb.col(bb.group-by(bb.from-cols((v: ("a", "b", "a", none))), u: bb.n-unique("v")), "u"), (2,))
 // A sum whose total fits is exact whatever the row order; huge opposite values interpolate.
 #assert.eq(bb.col(bb.group-by(bb.from-cols((x: (9223372036854775807, 1, -1))), s: bb.sum("x")), "s"), (9223372036854775807,))
 #assert.eq(bb.col(bb.group-by(bb.from-cols((x: (-1.7e308, 1.7e308))), m: bb.median("x")), "m"), (0.0,))
-#assert(catch(() => bb.sum(1, 2)).contains("bamboo.sum: expected col as unnamed argument, e.g."))
+#assert(catch(() => bb.sum(1, 2)).contains("bamboo.sum: expected a column name, e.g."))
 // More than 10,000 values on the exact path (Typst caps while loops at 10,000 rounds).
 #let alt = range(10001).map(i => if calc.even(i) { 1000000000000000 } else { -1000000000000000 })
 #assert.eq(bb.col(bb.group-by(bb.from-cols((x: alt)), s: bb.sum("x")), "s"), (1000000000000000,))
@@ -142,7 +142,7 @@
 #assert.eq(bb.schema(bb.group-by(bb.head(gw, 0), "g", wm: bb.weighted-mean("p", "u"))).wm, float)
 #assert(catch(() => bb.group-by(gw, w: bb.weighted-mean("p", "s"))).contains("but \"s\" has type str"))
 #assert(catch(() => bb.group-by(gw, w: bb.weighted-mean("p", "nope"))).contains("no column named \"nope\""))
-#assert(catch(() => bb.weighted-mean("p")).contains("expected col and weights"))
+#assert(catch(() => bb.weighted-mean("p")).contains("expected a column name and a column of weights, e.g. weighted-mean(\"x\", \"w\")"))
 // in mutate (per group), rolling and table totals
 #assert.eq(bb.col(bb.mutate(gw, w: bb.weighted-mean("p", "u"), by: "g"), "w"), (17.5, 17.5, 5.5, 5.5, none))
 #assert.eq(bb.col(bb.mutate(gw, w: bb.rolling(bb.weighted-mean("p", "u"), 2)), "w"), (none, 17.5, 14.2, 5.5, none))

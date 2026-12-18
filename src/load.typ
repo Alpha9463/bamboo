@@ -1,4 +1,4 @@
-#import "frame.typ": fail, make, type-name, midnight
+#import "frame.typ": fail, make, type-name, midnight, near-names, column-list
 
 #let csv-plugin = plugin("bamboo.wasm")
 
@@ -145,7 +145,7 @@
       if v == none { return none }
       let out = parse-as(v, kind, rules)
       if out == no-match {
-        fail("read-csv", "column `" + name + "`, row " + str(i + 2) + ": cannot read `" + v + "` as " + kind)
+        fail("read-csv", "column " + repr(name) + ", row " + str(i + 2) + ": cannot read " + repr(v) + " as " + kind + " (give the column another type in schema, or add the value to na)")
       }
       out
     }))
@@ -201,9 +201,14 @@
   let data = if type(source) == bytes { source }
     else if type(source) == path { read(source, encoding: none) }
     else if type(source) == str {
+      if source.contains("\n") or source.contains("\r") {
+        fail("read-csv", "got CSV text, not a file name; pass the file as path(\"data.csv\"), or the text as bytes(...)")
+      }
       fail("read-csv", "pass path(" + repr(source) + ") instead of a plain string, so the file is found in your project")
     } else { fail("read-csv", "expected a path or bytes, found " + type-name(source)) }
-  if type(na) != array or na.any(v => type(v) != str) { fail("read-csv", "na must be an array of strings") }
+  if type(na) != array or na.any(v => type(v) != str) {
+    fail("read-csv", "na must be an array of strings" + if type(na) == str { ", e.g. na: (" + repr(na) + ",) with the comma" } else { ", found " + type-name(na) })
+  }
   if type(delimiter) != str or delimiter.len() != 1 or delimiter in ("\"", "\n", "\r") {
     fail("read-csv", "delimiter must be a single ASCII character other than a quote or line break")
   }
@@ -281,7 +286,12 @@
     fail("read-csv", "duplicate column names: " + names.filter(n => names.filter(m => m == n).len() > 1).dedup().map(repr).join(", "))
   }
   // Checked here, after both engines finish, so they fail in the same order.
-  for name in forced.keys() { if name not in names { fail("read-csv", "schema: no column named `" + name + "`") } }
+  for name in forced.keys() {
+    if name not in names {
+      let near = near-names(name, names)
+      fail("read-csv", "schema: no column named " + repr(name) + if near.len() > 0 { "; did you mean " + near.map(repr).join(" or ") + "?" } else { "" } + " (columns: " + column-list(names) + ")")
+    }
+  }
   make(
     names.zip(types).map(((n, k)) => (n, kinds.at(k))).to-dict(),
     names.zip(cols).to-dict(),
