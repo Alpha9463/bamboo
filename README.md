@@ -36,28 +36,31 @@ What it covers:
 
 - **Loading:** `read-csv` detects int, float, bool, date, datetime and text columns, with
   missing values as `none`, and can trim spaces, read thousands separators and decimal
-  commas (`"1.234,5"`) and dates in other formats (`"[day]/[month]/[year]"`). `from-cols`
-  and `from-rows` build frames from Typst values.
+  commas (`"1.234,5"`) and dates in other formats (`"[day]/[month]/[year]"`), and skip
+  title lines, comment lines or a missing header. `from-cols` and `from-rows` build frames
+  from Typst values, such as JSON records.
 - **Formulas:** `filter` and `mutate` take Typst code over column names, such as
   `bb.mutate(t, total: "price * qty")` or ``bb.filter(t, `region == "North"`)``. When a
   value a formula uses is missing, `mutate` gives `none` and `filter` leaves the row out.
   Formulas run about twice as fast as functions.
-- **Transforming:** `select`, `drop`, `rename`, `filter`, `mutate`, `sort`, `head`, `tail`,
-  `group-by` with 13 aggregations, `pivot` (with totals and shares), `unpivot` and `join` (inner, left, full, semi,
-  anti; keys may have different names). Every verb works directly or as a step in `pipe`;
-  `concat(a, b, …)` stacks frames.
-- **Column operations:** `mutate` takes running totals, previous and next values, differences,
-  percentage changes, ranks, moving averages, bins (`cut`) and forward or backward fills, such as
-  `prev: bb.lag("units")`, and aggregations such as `total: bb.sum("units")`. With
-  `by: "region"` they work per group.
+- **Transforming:** `select` and `drop` (by name, type or pattern), `rename`, `filter`,
+  `mutate`, `sort`, `head`, `tail`, `group-by` with 15 aggregations (`each` applies one to
+  many columns), `split` (one frame per group), `pivot` (with totals and shares), `unpivot`
+  and `join` (inner, left, full, semi, anti; keys may have different names). Every verb
+  works directly or as a step in `pipe`; `concat(a, b, …)` stacks frames.
+- **Column operations:** `mutate` takes running totals, minimums, maximums and products,
+  row numbers, previous and next values, differences, percentage changes, ranks, moving and
+  exponential averages, bins (`cut`, `qcut`), calendar periods (`period`), clipping,
+  interpolation and forward or backward fills, such as `prev: bb.lag("units")`, and
+  aggregations such as `total: bb.sum("units")`. With `by: "region"` they work per group.
 - **Cleaning:** `drop-missing`, `fill-missing`, `replace`, `value-counts` and `distinct`.
 - **Ordered categories:** `levels(t, size: ("S", "M", "L"))` makes sorting, grouping and
   pivoting follow that order (and `value-counts` within equal counts); `cut` bins get one automatically.
-- **Statistics:** `describe`, `corr`, `cov` and `ols` (least squares with standard errors,
-  p-values and R²).
+- **Statistics:** `describe` (also per group), `corr` (Pearson or Spearman), `cov` and `ols`
+  (least squares with standard errors, p-values and R²).
 - **Output:** `table` renders a frame, with number formats (`number(thousands: ",")`,
-  `percent()`), a totals row, group headings and highlighted cells; `col`, `hist` and
-  `box-stats` feed [Lilaq](https://typst.app/universe/package/lilaq) plots.
+  `percent()`), a totals row, group headings and highlighted cells; `col`, `split`, `hist`
+  and `box-stats` feed [Lilaq](https://typst.app/universe/package/lilaq) plots.
 
 Every operation takes time roughly proportional to the number of rows. At 100,000 rows, loading
 takes under a second, most operations 0.2 to 0.8 seconds, and `corr` of five columns

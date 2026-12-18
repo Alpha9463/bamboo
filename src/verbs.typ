@@ -1,5 +1,5 @@
 #import "frame.typ": fail, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, key-ids, groups-of, all-missing, unify-dates, label-of, type-name, check-times, numeric, sortable, no-named, expect-unique, value-key, in-type, level-pos, fits-levels, level-positions, merge-levels
-#import "agg.typ": is-agg, expect-input, count
+#import "agg.typ": is-agg, expect-input, input-of, count, make-agg
 #import "formula.typ": is-formula, eval-formula
 #import "window.typ": is-op
 
@@ -8,7 +8,7 @@
 #let typed-results(t, result, specs) = {
   for (name, a) in specs {
     if a.gives == none { continue }
-    let src = if a.col == none { none } else { t.schema.at(a.col) }
+    let src = if type(a.col) == str { t.schema.at(a.col) } // "same" is only for one column
     if all-missing(result.cols.at(name)) {
       result.schema.insert(name, if a.gives == "same" { src } else { a.gives })
     } else if a.gives == "same" and src == float and result.schema.at(name) == int {
@@ -47,20 +47,41 @@
   t
 }
 
-/// Keeps only the named columns, in the given order.
-#let select = verb("select", (t, ..names) => {
-  no-named("select", names)
+// The named columns, then (in frame order) those of one of `types` or whose name matches
+// `matches` (a regex, or text the name contains).
+#let pick-columns(fn, t, names, types, matches) = {
+  no-named(fn, names)
   let names = names.pos()
-  expect-columns("select", t, names)
-  expect-unique("select", names)
+  expect-columns(fn, t, names)
+  expect-unique(fn, names)
+  if types == none and matches == none { return names }
+  let types = if std.type(types) == std.type { (types,) } else { types }
+  if types != none and (std.type(types) != array or types.any(x => std.type(x) != std.type)) {
+    fail(fn, "types must be a type or an array of types, e.g. types: (int, float)")
+  }
+  if matches != none and std.type(matches) not in (str, regex) { fail(fn, "matches must be text or a regex, e.g. matches: regex(\"^q[0-9]$\")") }
+  let out = names
+  for n in t.cols.keys() {
+    if n in out { continue }
+    let ok-type = types == none or t.schema.at(n) in types
+    let ok-name = matches == none or n.contains(matches)
+    if ok-type and ok-name { out.push(n) }
+  }
+  out
+}
+
+/// Keeps only the named columns, in the given order, then the other columns (in frame order)
+/// of one of `types` (e.g. `types: (int, float)`) and whose name matches `matches` (a regex,
+/// e.g. `regex("^q[0-9]$")`, or text the name contains).
+#let select = verb("select", (t, ..names, types: none, matches: none) => {
+  let names = pick-columns("select", t, names, types, matches)
   make(names.map(n => (n, t.schema.at(n))).to-dict(), names.map(n => (n, t.cols.at(n))).to-dict(), t.n, levels: t.levels)
 })
 
-/// Removes the named columns.
-#let drop = verb("drop", (t, ..names) => {
-  no-named("drop", names)
-  let names = names.pos()
-  expect-columns("drop", t, names)
+/// Removes the named columns, and those of one of `types` and whose name matches `matches`
+/// (as in `select`).
+#let drop = verb("drop", (t, ..names, types: none, matches: none) => {
+  let names = pick-columns("drop", t, names, types, matches)
   select(t, ..t.cols.keys().filter(n => n not in names))
 })
 
@@ -194,9 +215,7 @@
       else if is-formula(f) { eval-formula("mutate", t, f) }
       else if is-agg(f) or is-op(f) {
         expect-input("mutate", t, f)
-        // `count()` reads no column; it only needs the group's size
-        let vals = if f.col == none { range(t.n) } else { t.cols.at(f.col) }
-        per-group(vals, if is-op(f) { f.compute } else { vs => ((f.reduce)(vs),) * vs.len() })
+        per-group(input-of(t, f), if is-op(f) { f.compute } else { vs => ((f.reduce)(vs),) * vs.len() })
       }
       else if type(f) == array and f.len() == t.n { f }
       else { fail("mutate", "column " + repr(name) + " must be a formula, a function, an aggregation, a column operation or an array of " + str(t.n) + " values") })
@@ -324,12 +343,11 @@
   let out = (:)
   for (k, c) in keys.zip(key-cols) { out.insert(k, members.map(m => c.at(m.first()))) }
   for (name, a) in aggs {
-    let vals = if a.col == none { members } else {
-      let c = t.cols.at(a.col)
-      // a loop, not `m.map(i => c.at(i))`: a new closure per group would capture,
-      // and so hash, the whole column each time (quadratic in the number of groups)
-      members.map(m => { let vs = (); for i in m { vs.push(c.at(i)) }; vs })
-    }
+    // (`count()` reads no column, so it gets the row numbers)
+    let c = input-of(t, a)
+    // a loop, not `m.map(i => c.at(i))`: a new closure per group would capture,
+    // and so hash, the whole column each time (quadratic in the number of groups)
+    let vals = members.map(m => { let vs = (); for i in m { vs.push(c.at(i)) }; vs })
     out.insert(name, vals.map(a.reduce))
   }
   let result = typed-results(t, build(fn, out, members.len()), aggs)
@@ -345,6 +363,35 @@
 /// they keep first-seen order.
 /// With no keys, the whole frame is one group.
 #let group-by = verb("group-by", (t, ..args) => group-impl("group-by", t, args.pos(), args.named()))
+
+/// Splits a frame into one frame per group of the named key columns, as an array of
+/// `(key, frame)` pairs in `group-by`'s order. The key is the group's value, or an array of
+/// values for several key columns. e.g. one plot line per region:
+/// `for (region, f) in split(t, "region") { lq.plot(..col(f, ("month", "units")), label: region) }`
+#let split = verb("split", (t, ..keys) => {
+  no-named("split", keys)
+  let keys = keys.pos()
+  if keys.len() == 0 { fail("split", "name at least one column to split by, e.g. split(t, \"region\")") }
+  // each group's row numbers, as an aggregation over the row numbers (`input-of` gives them
+  // for an aggregation without a column)
+  // (named so no column can clash: the group-by result also holds the key columns)
+  let g = group-impl("split", t, keys, ("bamboo:rows": make-agg("split", none, rows => rows, rows: true)))
+  let out = ()
+  for (i, rows) in g.cols.at("bamboo:rows").enumerate() {
+    let key = ()
+    for k in keys { key.push(g.cols.at(k).at(i)) }
+    if keys.len() == 1 { key = key.first() }
+    // `take`, inlined: a call with the whole frame would hash it once per group
+    let cols = (:)
+    for (k, v) in t.cols {
+      let c = ()
+      for r in rows { c.push(v.at(r)) }
+      cols.insert(k, c)
+    }
+    out.push((key, make(t.schema, cols, rows.len(), levels: t.levels)))
+  }
+  out
+})
 
 /// Spreads long data into a wide table: one row per combination of the `index`
 /// columns, one new column per distinct value of `columns` (named after it), each
@@ -548,29 +595,41 @@
   make(t.schema + new.schema, t.cols + new.cols, t.n, levels: merge-levels(t, new))
 })
 
-/// Keeps the first row of each distinct combination of the named columns (all columns by
-/// default), in their original order. All columns are kept.
-#let distinct = verb("distinct", (t, ..names) => {
+/// Keeps the first row (with `keep: "last"`, the last) of each distinct combination of the
+/// named columns (all columns by default), in their original order. All columns are kept.
+#let distinct = verb("distinct", (t, ..names, keep: "first") => {
   no-named("distinct", names)
+  if keep not in ("first", "last") { fail("distinct", "keep must be \"first\" or \"last\", found " + repr(keep)) }
   let names = if names.pos().len() == 0 { t.cols.keys() } else { names.pos() }
   expect-columns("distinct", t, names)
-  if names.len() == 0 { return take(t, range(calc.min(1, t.n))) }
-  let seen = (:)
-  let keep = ()
+  if names.len() == 0 { return take(t, if keep == "first" { range(calc.min(1, t.n)) } else { range(calc.max(0, t.n - 1), t.n) }) }
+  // each key's row: the first seen, or the last (each later row replaces it)
+  let rows-of = (:)
   for (i, id) in key-ids(t, names).enumerate() {
-    if id not in seen { seen.insert(id, none); keep.push(i) }
+    if keep == "last" or id not in rows-of { rows-of.insert(id, i) }
   }
-  take(t, keep)
+  take(t, rows-of.values().sorted())
 })
 
 /// Counts the rows of each distinct combination of the named columns (all columns by
 /// default), most common first; ties are sorted as `group-by` sorts groups. The counts are in
-/// a column named "count". Missing values are counted like any other value.
-#let value-counts = verb("value-counts", (t, ..names) => {
+/// a column named "count", or with `normalize: true` their shares of all rows (0 to 1) in a
+/// column named "share". Missing values are counted like any other value.
+#let value-counts = verb("value-counts", (t, ..names, normalize: false) => {
   no-named("value-counts", names)
+  if std.type(normalize) != bool { fail("value-counts", "normalize must be true or false") }
   let names = if names.pos().len() == 0 { t.cols.keys() } else { names.pos() }
-  if "count" in names { fail("value-counts", "the counts go in a column named \"count\", so rename the column \"count\" first") }
-  sort(group-impl("value-counts", t, names, (count: count())), "count", desc: true)
+  let out = if normalize { "share" } else { "count" }
+  if out in names { fail("value-counts", "the result goes in a column named " + repr(out) + ", so rename the column " + repr(out) + " first") }
+  // counted under a name no column can have, then renamed
+  let r = sort(group-impl("value-counts", t, names, ("bamboo:n": count())), "bamboo:n", desc: true)
+  let r = rename(r, ..((out): "bamboo:n"))
+  if not normalize { return r }
+  let shares = ()
+  for c in r.cols.at(out) { shares.push(c / t.n) }
+  r.cols.insert(out, shares)
+  r.schema.insert(out, float)
+  r
 })
 
 /// Turns columns into rows (the inverse of `pivot`): each named column becomes one row per

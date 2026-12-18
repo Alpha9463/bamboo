@@ -4,12 +4,14 @@
 // and how it reduces a group's values. `needs` limits the column types it accepts.
 // `gives` is the result type: a type, "same" (the column's type) or none (unknown);
 // `group-by` uses it when every result is missing, e.g. when there are no groups.
-#let make-agg(fn, col, reduce, needs: none, gives: none) = {
-  // only `count` may go without a column (it then counts rows)
-  if type(col) != str and not (fn == "count" and col == none) { fail(fn, "the column name must be a string, found " + type-name(col)) }
+// `col` is a column name; with `multi: true`, an array of names (the aggregation then gets
+// one array of values per row, see `input-of`); with `rows: true`, none (it gets row numbers).
+#let make-agg(fn, col, reduce, needs: none, gives: none, multi: false, rows: false) = {
+  if multi { for c in col { if type(c) != str { fail(fn, "the column names must be strings, found " + type-name(c)) } } }
+  else if type(col) != str and not (rows and col == none) { fail(fn, "the column name must be a string, found " + type-name(col)) }
   // a result with no defined value (NaN, e.g. the mean of ∞ and −∞) is missing
   let reduce-defined(vs) = { let r = reduce(vs); if type(r) == float and r != r { none } else { r } }
-  (__agg: true, fn: fn, col: col, reduce: reduce-defined, needs: needs, gives: gives)
+  (__agg: true, fn: fn, col: col, reduce: reduce-defined, needs: needs, gives: gives, multi: multi)
 }
 
 // The positional arguments of an aggregation, checked: `names` lists them, e.g. ("col", "q").
@@ -23,15 +25,24 @@
 
 #let is-agg(x) = type(x) == dictionary and x.at("__agg", default: false) == true
 
-// Checks the column an aggregation or column operation reads, and its type.
+// Checks the column(s) an aggregation or column operation reads, and their types.
 #let expect-input(fn, t, a) = if a.col != none {
-  expect-columns(fn, t, (a.col,))
-  let ty = t.schema.at(a.col)
-  // an all-missing column is typed str but stands for any type
-  if a.needs != none and ty not in a.needs and not all-missing(t.cols.at(a.col)) {
-    fail(fn, a.fn + "(" + repr(a.col) + ") needs a column of type " + a.needs.map(repr).join(" or ") + ", but it has type " + repr(ty))
+  let cols = if type(a.col) == array { a.col } else { (a.col,) }
+  expect-columns(fn, t, cols)
+  for c in cols {
+    let ty = t.schema.at(c)
+    // an all-missing column is typed str but stands for any type
+    if a.needs != none and ty not in a.needs and not all-missing(t.cols.at(c)) {
+      fail(fn, a.fn + "(" + cols.map(repr).join(", ") + ") needs " + if cols.len() > 1 { "columns" } else { "a column" } + " of type " + a.needs.map(repr).join(" or ") + ", but " + repr(c) + " has type " + repr(ty))
+    }
   }
 }
+
+// What an aggregation or column operation reads, one value per row: its column; for one
+// that reads several columns, an array of their values per row; for none, the row numbers.
+#let input-of(t, a) = if a.col == none { range(t.n) } else if type(a.col) == array {
+  if a.col.len() == 1 { t.cols.at(a.col.first()).map(v => (v,)) } else { array.zip(..a.col.map(c => t.cols.at(c))) }
+} else { t.cols.at(a.col) }
 
 #let present(vs) = { let p = (); for v in vs { if v != none { p.push(v) } }; p }
 
@@ -68,7 +79,7 @@
 #let count(..col) = {
   if col.named().len() > 0 or col.pos().len() > 1 { fail("count", "expected at most one column name") }
   let c = col.pos().at(0, default: none)
-  make-agg("count", c, vs => if c == none { vs.len() } else { present(vs).len() }, gives: int)
+  make-agg("count", c, vs => if c == none { vs.len() } else { present(vs).len() }, gives: int, rows: true)
 }
 
 /// Sum of present values (0 for none).
@@ -150,6 +161,41 @@
 
 /// Last present value.
 #let last(..args) = make-agg("last", agg-args("last", args, "col").first(), vs => present(vs).at(-1, default: none), gives: "same")
+
+/// Mean of `col` weighted by `weights`, over the rows where both are present, e.g.
+/// `weighted-mean("price", "units")` for the average price per unit sold. `none` when
+/// the weights add up to 0.
+#let weighted-mean(..args) = {
+  let (col, w) = agg-args("weighted-mean", args, "col", "weights")
+  if type(w) != str { fail("weighted-mean", "the weights column name must be a string, found " + type-name(w)) }
+  make-agg("weighted-mean", (col, w), pairs => {
+    let (sw, swx) = (0.0, 0.0)
+    for (x, wt) in pairs {
+      if x == none or wt == none { continue }
+      sw += wt
+      swx += float(wt) * x
+    }
+    if sw == 0 { none } else { swx / sw }
+  }, needs: numeric, gives: float, multi: true)
+}
+
+/// Most common present value; of equally common ones, the smallest (the first seen if the
+/// values can't be sorted). Like `min` and `max`, it ignores levels.
+#let mode(..args) = make-agg("mode", agg-args("mode", args, "col").first(), vs => {
+  let (counts, firsts) = ((:), (:))
+  for v in vs {
+    if v == none { continue }
+    let k = repr(if type(v) == float { v + 0.0 } else { v })
+    if k in counts { counts.at(k) += 1 } else { counts.insert(k, 1); firsts.insert(k, v) }
+  }
+  if counts.len() == 0 { return none }
+  let top = calc.max(..counts.values())
+  // a loop, not a closure over `counts`: each call would hash the whole dictionary
+  let best = ()
+  for (k, c) in counts { if c == top { best.push(firsts.at(k)) } }
+  // a column holds one type (or ints and floats), so the values sort if the first does
+  if type(best.first()) in sortable { best.sorted().first() } else { best.first() }
+}, gives: "same")
 
 /// A custom aggregation: `f` gets the group's values of `col` (including `none`).
 #let agg(..args) = {

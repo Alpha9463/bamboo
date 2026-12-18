@@ -1,15 +1,17 @@
 // Column operations for `mutate`: each sees a whole column (one group at a time with
 // `by:`), in row order, and gives one value per row.
 #import "frame.typ": fail, type-name, numeric, sortable, label-of, int-lo, int-hi
-#import "agg.typ": is-agg, agg-args
+#import "agg.typ": is-agg, agg-args, quantile-sorted, present
 
 #let op-tag = "bamboo-column-op/1"
 
 // `compute` maps a group's values, in row order, to one result each. `needs` and
 // `gives` are as for aggregations (see agg.typ). `fn` names the operation in type errors,
 // `name` (default `fn`) everywhere else. `levels` orders the result's values (see `levels`).
-#let make-op(fn, col, compute, needs: none, gives: none, name: none, levels: none) = {
-  if type(col) != str { fail(fn, "the column name must be a string, found " + type-name(col)) }
+// `multi` and `rows` are as for `make-agg`: an array of names, or none for row numbers.
+#let make-op(fn, col, compute, needs: none, gives: none, name: none, levels: none, multi: false, rows: false) = {
+  if multi { for c in col { if type(c) != str { fail(fn, "the column names must be strings, found " + type-name(c)) } } }
+  else if type(col) != str and not (rows and col == none) { fail(fn, "the column name must be a string, found " + type-name(col)) }
   (__bamboo-op: op-tag, fn: fn, name: if name == none { fn } else { name }, col: col, compute: compute, needs: needs, gives: gives, levels: levels)
 }
 
@@ -137,7 +139,7 @@
     let out = ()
     for i in range(vs.len()) { out.push(if i + 1 < n { none } else { (a.reduce)(vs.slice(i + 1 - n, i + 1)) }) }
     out
-  }, needs: a.needs, gives: a.gives, name: "rolling")
+  }, needs: a.needs, gives: a.gives, name: "rolling", multi: a.multi)
 }
 
 /// Fills each missing value with the last present value before it.
@@ -196,4 +198,234 @@
     // repeated labels merge bins; levels need one type, so labels that mix types give none
     // (types first: dedup takes 1 and 1.0 for one value)
     levels: { let l = labels.filter(l => l != none); if l.len() > 0 and l.map(type).dedup().len() == 1 { l.dedup() } })
+}
+
+// A running min or max: `keep(a, b)` is true when the new value `a` replaces the old `b`.
+#let running(fn, col, keep) = make-op(fn, col, vs => {
+  let (best, out) = (none, ())
+  for v in vs {
+    if v == none { out.push(none); continue }
+    if best == none or keep(v, best) { best = v }
+    out.push(best)
+  }
+  out
+}, needs: sortable, gives: "same")
+
+/// Running minimum; a missing value gives `none`, and the minimum carries on past it.
+#let cummin(..args) = running("cummin", agg-args("cummin", args, "col").first(), (a, b) => a < b)
+
+/// Running maximum; a missing value gives `none`, and the maximum carries on past it.
+#let cummax(..args) = running("cummax", agg-args("cummax", args, "col").first(), (a, b) => a > b)
+
+/// Running product; a missing value gives `none`, and the product carries on past it.
+#let cumprod(..args) = {
+  let (col,) = agg-args("cumprod", args, "col")
+  make-op("cumprod", col, vs => {
+    let (p, out) = (none, ())
+    for v in vs {
+      if v == none { out.push(none); continue }
+      // an int product past 64 bits stops Typst with a raw error; the float product tells
+      // when it's far from the limit, and close to it, integer division decides exactly
+      if p != none and type(v) == int {
+        let f = calc.abs(float(p) * v)
+        // times ±1 only −1 · −2^63 overflows; past that, both |p| and |v| are ≥ 2 and below
+        // 4.7e18, so negating them is safe
+        let over = if f >= 9.3e18 { true } else if f < 9.1e18 or v in (1, -1) or p in (1, -1) {
+          (v == -1 and p == int-lo) or (p == -1 and v == int-lo)
+        } else {
+          let (ap, av) = (if p < 0 { -p } else { p }, if v < 0 { -v } else { v })
+          let q = calc.quo(int-hi, av)
+          // over the limit, unless the product is exactly int-lo: |p| = q + 1 with remainder av − 1
+          ap > q and not ((p < 0) != (v < 0) and ap == q + 1 and calc.rem(int-hi, av) == av - 1)
+        }
+        if over { fail("cumprod", "the running product of " + repr(col) + " is too large for an integer; convert the column to float first") }
+      }
+      p = if p == none { v } else { p * v }
+      out.push(if p != p { none } else { p }) // 0 × ∞ has no value
+    }
+    out
+  }, needs: numeric, gives: "same")
+}
+
+/// Each row's number within its group (with `mutate`'s `by:`), counting from 1 in row order:
+/// after sorting by date, `row-number()` is 1 on each customer's first order.
+#let row-number(..args) = {
+  if args.pos().len() > 0 or args.named().len() > 0 { fail("row-number", "expected no arguments, e.g. n: row-number()") }
+  make-op("row-number", none, vs => range(1, vs.len() + 1), gives: int, rows: true)
+}
+
+/// Fills missing numbers in a straight line between the present values on either side, by
+/// row position. Missing values before the first or after the last present one stay `none`.
+/// The result is float.
+#let interpolate(..args) = {
+  let (col,) = agg-args("interpolate", args, "col")
+  make-op("interpolate", col, vs => {
+    let out = ()
+    for v in vs { out.push(if v == none { none } else { float(v) }) }
+    let prev = none
+    for i in range(out.len()) {
+      if out.at(i) == none { continue }
+      if prev != none and i - prev > 1 {
+        let (a, b) = (out.at(prev), out.at(i))
+        for k in range(prev + 1, i) {
+          let r = a + (b - a) * (k - prev) / (i - prev)
+          out.at(k) = if r != r { none } else { r } // between infinities there is no value
+        }
+      }
+      prev = i
+    }
+    out
+  }, needs: numeric, gives: float)
+}
+
+/// Puts each number into one of `q` bins holding about equally many values (quantile bins),
+/// e.g. `qcut("income", 4)` for quartiles: 1 for the lowest quarter up to 4 for the highest.
+/// `q` may also be an array of fractions, e.g. `(0, 0.1, 0.5, 0.9, 1)`. Bins hold values above
+/// their start up to their end, and the first also its start (as pandas' `qcut`). `labels`
+/// names the bins and becomes the column's levels, as in `cut`.
+#let qcut(..args, labels: auto) = {
+  let pos = args.pos()
+  if args.named().len() > 0 or pos.len() != 2 {
+    fail("qcut", "expected a column name and a number of bins, e.g. qcut(\"x\", 4)")
+  }
+  let (col, q) = pos
+  let probs = if type(q) == int and q >= 1 { range(q + 1).map(i => i / q) }
+    else if type(q) == array and q.len() >= 2 and q.all(p => type(p) in numeric and p >= 0 and p <= 1) { q.map(float) }
+    else { fail("qcut", "the bins must be a positive integer or an array of fractions from 0 to 1, e.g. 4 or (0, 0.5, 1)") }
+  for i in range(1, probs.len()) { if probs.at(i) <= probs.at(i - 1) { fail("qcut", "the fractions must be strictly increasing") } }
+  let nb = probs.len() - 1
+  let labels = if labels == auto { range(1, nb + 1) } else if type(labels) == array and labels.len() == nb { labels }
+    else { fail("qcut", "labels must be an array with one label per bin (" + str(nb) + ")") }
+  make-op("qcut", col, vs => {
+    let p = present(vs).map(float).sorted()
+    if p.len() == 0 { return (none,) * vs.len() }
+    let edges = ()
+    for pr in probs { edges.push(quantile-sorted(p, pr)) }
+    for i in range(1, edges.len()) {
+      if edges.at(i) <= edges.at(i - 1) {
+        fail("qcut", "column " + repr(col) + " has too many equal values to make " + str(nb) + " different bins (with mutate's by:, in one of the groups); use fewer bins")
+      }
+    }
+    let out = ()
+    for v in vs {
+      if v == none or v < edges.first() or v > edges.last() { out.push(none); continue }
+      // binary search for the first edge >= v (after the first edge): its bin ends there
+      let (lo, hi) = (1, nb)
+      while lo < hi {
+        let mid = calc.quo(lo + hi, 2)
+        if edges.at(mid) >= v { hi = mid } else { lo = mid + 1 }
+      }
+      out.push(labels.at(lo - 1))
+    }
+    out
+  }, needs: numeric, gives: if labels.all(l => type(l) == int) { int } else if labels.all(l => type(l) == str) { str } else { none },
+    levels: if labels == range(1, nb + 1) { none } else { let l = labels.filter(l => l != none); if l.len() > 0 and l.map(type).dedup().len() == 1 { l.dedup() } })
+}
+
+/// Limits numbers to `lower` and `upper` (either may be left out): values below `lower`
+/// become `lower`, values above `upper` become `upper`.
+#let clip(..args, lower: none, upper: none) = {
+  let (col,) = agg-args("clip", args, "col")
+  for (n, b) in (lower: lower, upper: upper) {
+    if b != none and (type(b) not in numeric or b != b) { fail("clip", n + " must be a number or none") }
+  }
+  if lower == none and upper == none { fail("clip", "give lower, upper or both, e.g. clip(\"x\", lower: 0)") }
+  if lower != none and upper != none and lower > upper { fail("clip", "lower must not be above upper") }
+  // a whole-number float bound keeps an int column int
+  let as-int(b) = if type(b) == float and calc.fract(b) == 0 and calc.abs(b) < 9e18 { int(b) } else { b }
+  let (lo-i, hi-i) = (as-int(lower), as-int(upper))
+  make-op("clip", col, vs => {
+    let out = ()
+    for v in vs {
+      out.push(if v == none { none } else if lower != none and v < lower { if type(v) == int { lo-i } else { lower } }
+        else if upper != none and v > upper { if type(v) == int { hi-i } else { upper } } else { v })
+    }
+    out
+  }, needs: numeric, gives: "same")
+}
+
+/// Exponentially weighted moving average (as pandas' `ewm(...).mean()`): each row's value
+/// is a weighted mean of it and the rows before, with weights shrinking by `1 − alpha` per
+/// row. Give `span` (about the number of rows that matter; `alpha = 2 / (span + 1)`) or
+/// `alpha` (from 0 to 1). A missing value gives `none` (pandas repeats the last average),
+/// but its row still counts for the weights. The result is float.
+#let ewm(..args, span: none, alpha: none) = {
+  let (col,) = agg-args("ewm", args, "col")
+  if (span == none) == (alpha == none) { fail("ewm", "give span or alpha, e.g. ewm(\"x\", span: 3)") }
+  let a = if span != none {
+    if type(span) not in numeric or not (span >= 1) { fail("ewm", "span must be a number of at least 1") }
+    2 / (span + 1)
+  } else {
+    if type(alpha) not in numeric or not (alpha > 0 and alpha <= 1) { fail("ewm", "alpha must be a number above 0, up to 1") }
+    float(alpha)
+  }
+  make-op("ewm", col, vs => {
+    let (num, den, out) = (0.0, 0.0, ())
+    for v in vs {
+      num *= 1 - a
+      den *= 1 - a
+      if v == none { out.push(none); continue }
+      num += v
+      den += 1
+      let r = num / den
+      out.push(if r != r { none } else { r }) // after ∞ − ∞ there is no value
+    }
+    out
+  }, needs: numeric, gives: float)
+}
+
+#let units = ("year", "quarter", "month", "week", "day")
+
+/// The calendar period of a date as text that sorts in time order: `"2025"` for a year,
+/// `"2025-Q1"`, `"2025-03"`, `"2025-W09"` (ISO 8601 weeks, Monday to Sunday) or `"2025-03-04"`
+/// for a day (also dropping a datetime's time). e.g. `mutate(month: period("date", "month"))`
+/// and then group by `"month"`.
+#let period(..args) = {
+  let pos = args.pos()
+  if args.named().len() > 0 or pos.len() != 2 {
+    fail("period", "expected a column name and a unit, e.g. period(\"date\", \"month\")")
+  }
+  let (col, unit) = pos
+  if unit not in units { fail("period", "the unit must be " + units.map(repr).join(", ", last: " or ") + ", found " + repr(unit)) }
+  let two(n) = if n < 10 { "0" + str(n) } else { str(n) }
+  make-op("period", col, vs => {
+    let out = ()
+    for v in vs {
+      if v == none { out.push(none); continue }
+      if v.year() == none { fail("period", "column " + repr(col) + " holds times of day, which have no date") }
+      out.push(if unit == "year" { v.display("[year]") }
+        else if unit == "quarter" { v.display("[year]") + "-Q" + str(calc.quo(v.month() - 1, 3) + 1) }
+        else if unit == "month" { v.display("[year]-[month]") }
+        else if unit == "day" { v.display("[year]-[month]-[day]") }
+        else {
+          // the ISO week belongs to the year of its Thursday
+          let thu = v + duration(days: 4 - v.weekday())
+          thu.display("[year]") + "-W" + two(calc.quo(thu.ordinal() - 1, 7) + 1)
+        })
+    }
+    out
+  }, needs: (datetime,), gives: str)
+}
+
+/// The same aggregation or column operation for several columns, to spread into `group-by`
+/// or `mutate`: `group-by(t, "region", ..each(("a", "b"), mean))` is
+/// `group-by(t, "region", a: mean("a"), b: mean("b"))`. `suffix` is added to the names, so
+/// several can be combined: `..each(cols, mean), ..each(cols, sd, suffix: "-sd")`.
+#let each(..args, suffix: "") = {
+  let pos = args.pos()
+  if args.named().len() > 0 or pos.len() != 2 or type(pos.last()) != function {
+    fail("each", "expected an array of column names and an aggregation, e.g. each((\"a\", \"b\"), bb.mean)")
+  }
+  let (cols, f) = pos
+  if type(cols) == str { cols = (cols,) }
+  if type(cols) != array or cols.any(c => type(c) != str) { fail("each", "the columns must be an array of names") }
+  if type(suffix) != str { fail("each", "suffix must be text") }
+  let out = (:)
+  for c in cols {
+    let a = f(c)
+    if not (is-agg(a) or is-op(a)) { fail("each", "the function must give an aggregation or column operation for a column name, e.g. bb.mean") }
+    if c + suffix in out { fail("each", repr(c) + " is listed twice") }
+    out.insert(c + suffix, a)
+  }
+  out
 }

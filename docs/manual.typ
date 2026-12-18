@@ -127,7 +127,7 @@ resolved inside the package. The examples in this manual use a small file of mon
 
 = Loading and creating frames
 
-#fn("read-csv(source, schema: (:), na: (\"\", \"NA\"), delimiter: \",\", trim: false,\n  thousands: none, decimal: \".\", date-format: none, engine: \"plugin\")")[
+#fn("read-csv(source, schema: (:), na: (\"\", \"NA\"), delimiter: \",\", trim: false,\n  thousands: none, decimal: \".\", date-format: none, skip: 0, comment: none,\n  header: true, names: none, engine: \"plugin\")")[
   Reads CSV data with a header row and detects each column's type, trying in order: `int`,
   `float`, `bool` (`true`/`false` in lower, upper or title case), date (`2025-03-01`),
   date-time (`2025-03-01 14:30:00` or with a `T`), and finally `str`. A column holding both
@@ -148,11 +148,18 @@ resolved inside the package. The examples in this manual use a small file of mon
     `"[month]/[day]/[year] [hour]:[minute]"` (a time makes date-times). Values it doesn't
     match are still read as ISO dates. Digits only, as `"[year][month][day]"`, also read as
     numbers, which are detected first: add `schema: (day: "date")`.
+  - `skip`: lines to skip before the header, such as a title and export date above the table
+    (an error if nothing is left).
+  - `comment`: a character that marks lines to ignore when they start with it, e.g. `"#"`.
+  - `header`: `false` when the first line already holds data; give `names` then.
+  - `names`: column names, replacing the header's (or naming the columns when there is none),
+    e.g. `read-csv(path("raw.csv"), header: false, names: ("date", "units"))`.
   - `engine`: `"plugin"` (fast) or `"typst"` (pure Typst). Both give the same results and
     errors, except that malformed CSV (e.g. a row with too few fields) stops with Typst's
     own `csv()` error.
   Without `trim`, values are read as written, so `"East "` and `"East"` are different groups.
-  Error messages count the header as row 1 and skip blank lines.
+  Error messages count the header as row 1 and leave out blank, skipped and comment lines.
+  For JSON, YAML and other data Typst can load, see Recipes.
 ]
 
 #example(```
@@ -199,8 +206,12 @@ resolved inside the package. The examples in this manual use a small file of mon
 = Transforming frames
 
 #fn("pipe(t, ..steps)")[Applies steps in order and checks each returns a frame.]
-#fn("select(t, ..names)  drop(t, ..names)")[
-  Keeps only the named columns (in the given order), or removes them.
+#fn("select(t, ..names, types: none, matches: none)  drop(t, ..names, types: none,\n  matches: none)")[
+  Keeps only the named columns (in the given order), or removes them. `types` (a type or
+  an array of types) and `matches` (a regex, or text the name contains) pick more columns, in
+  frame order: `select(t, "region", types: (int, float))` keeps `region` and every number
+  column, and `drop(t, matches: regex("^tmp"))` removes the columns starting with `tmp`. A
+  column whose values are all missing counts as `str`.
 ]
 #fn("rename(t, ..pairs)")[Renames columns, written `new: "old"`; column order is kept.]
 #fn("levels(t, ..orders)")[
@@ -269,13 +280,20 @@ first), and give one value per row. With `mutate(by: …)` they restart for each
   set par(justify: false)
   table(columns: 2, stroke: none, inset: 4pt,
   [`cumsum(col)`], [running total; a missing value gives `none` and the total carries on (after ∞ + −∞, the rest are `none`)],
+  [`cummin(col)`, `cummax(col)`, `cumprod(col)`], [running minimum, maximum and product, likewise],
+  [`row-number()`], [1, 2, 3, … in row order; with `by:`, within each group (so after sorting by date, 1 marks each customer's first order)],
   [`lag(col, n)`, `lead(col, n)`], [the value `n` rows earlier or later (default 1); `none` where there is none],
   [`diff(col, n)`], [the value minus the one `n` rows earlier],
   [`pct-change(col, n)`], [relative change from `n` rows earlier: `0.1` is a rise of 10% (`none` from 0)],
   [`rank(col, desc: false,` \ `  method: "average")`], [1 for the smallest value (the largest with `desc: true`); ties get the `"average"` rank (a float), the `"min"` or `"max"` rank, a `"dense"` rank without gaps, or ranks in row order (`"first"`). Missing values get `none`],
   [`rolling(agg, n)`], [an aggregation over the last `n` rows, e.g. `rolling(bb.mean("units"), 3)`; the first `n − 1` rows get `none`. Missing values are skipped as in `group-by` (a `sum` of nothing is 0), and time grows with the window size],
+  [`ewm(col, span: none,` \ `  alpha: none)`], [exponentially weighted moving average, as pandas' `ewm(…).mean()`: recent rows weigh more, each earlier one by a factor `1 − alpha` (`alpha = 2 / (span + 1)`). A missing value gives `none` (pandas repeats the last average)],
   [`fill-forward(col)`, `fill-backward(col)`], [fills each missing value with the last present value before it, or the next one after it],
+  [`interpolate(col)`], [fills missing numbers on a straight line between the present values on either side (by row position); gaps at the start or end stay `none`],
+  [`clip(col, lower: none,` \ `  upper: none)`], [limits numbers to the bounds given],
   [`cut(col, edges, labels: auto)`], [puts numbers into bins between ascending edges (`float.inf` is allowed): bins include their start, and the last also its end, as in `hist`. Gives labels such as `"[0, 50)"`, or the matching one of `labels`; values outside the edges give `none`. The labels become the column's levels, so the bins sort in order],
+  [`qcut(col, q, labels: auto)`], [quantile bins holding about equally many values: `qcut("x", 4)` gives quartiles 1 (lowest) to 4, as pandas' `qcut`; `q` may also be fractions, e.g. `(0, 0.9, 1)`. With `labels`, those (as levels) instead of numbers],
+  [`period(col, unit)`], [the calendar period of a date, as text that sorts in time order: `"year"` (`"2025"`), `"quarter"` (`"2025-Q1"`), `"month"` (`"2025-03"`), `"week"` (`"2025-W09"`, ISO weeks from Monday) or `"day"` (`"2025-03-04"`, dropping a time)],
 )})
 
 #example(```
@@ -312,13 +330,14 @@ first), and give one value per row. With `mutate(by: …)` they restart for each
   new values must keep the column one type (integers and floats may mix). To carry values
   forward instead, use `fill-forward` (see above).
 ]
-#fn("value-counts(t, ..names)")[
+#fn("value-counts(t, ..names, normalize: false)")[
   Counts the rows of each distinct combination of the named columns (all columns by
-  default), most common first, in a column named `count`. Missing values are counted too.
+  default), most common first, in a column named `count`; with `normalize: true`, their shares
+  of all rows (0 to 1) in a column named `share`. Missing values are counted too.
 ]
-#fn("distinct(t, ..names)")[
-  Keeps the first row of each distinct combination of the named columns (all columns by
-  default), in their original order. All columns are kept.
+#fn("distinct(t, ..names, keep: \"first\")")[
+  Keeps the first row (or with `keep: "last"`, the last) of each distinct combination of the
+  named columns (all columns by default), in their original order. All columns are kept.
 ]
 
 #example(```
@@ -345,11 +364,13 @@ $infinity$ and $-infinity$) is missing:
 #block(breakable: false, table(columns: 2, stroke: none, inset: 4pt,
   [`count()`, `count(col)`], [rows in the group, or present values of `col`],
   [`sum(col)`, `mean(col)`], [sum (0 when there are no values; an error if an integer sum passes 64 bits) and mean],
+  [`weighted-mean(col, weights)`], [mean of `col` weighted by another column, over the rows where both are present, e.g. `weighted-mean("price", "units")` for the average price per unit sold],
   [`median(col)`, `quantile(col, q)`], [type-7 quantiles, as NumPy and R compute by default (next to an infinity, that infinity, as R)],
   [`var(col)`, `sd(col)`], [sample variance and standard deviation (n − 1)],
   [`min(col)`, `max(col)`], [smallest and largest value; works on text and dates too],
   [`n-unique(col)`], [number of distinct values],
   [`first(col)`, `last(col)`], [first and last present value],
+  [`mode(col)`], [most common value (of equally common ones, the smallest; levels are ignored, as by `min` and `max`)],
   [`agg(col, f)`], [`f` receives the group's values of `col`, including `none`],
 ))
 
@@ -358,7 +379,30 @@ $infinity$ and $-infinity$) is missing:
   orders: bb.count(),
   units: bb.sum("units"),
   avg-price: bb.mean("price"),
+  per-unit: bb.weighted-mean("price", "units"),
   spread: bb.sd("units"),
+), digits: 2)
+```)
+
+#fn("each(cols, f, suffix: \"\")")[
+  The same aggregation (or column operation) for several columns, to spread into `group-by`
+  or `mutate`. `..bb.each(("units", "price"), bb.mean)` stands for
+  `units: bb.mean("units"), price: bb.mean("price")`, and `suffix` is added to the names, so
+  several can be combined. With `select(t, types: …)`, it covers every number column.
+]
+#fn("split(t, ..keys)")[
+  One frame per group of the key columns, as an array of `(key, frame)` pairs in
+  `group-by`'s order; the key is the group's value, or an array of values for several key
+  columns. Use it to draw one plot series per group (see Tables and plots), or to repeat a
+  table per group with a `for` loop.
+]
+
+#example(```
+#let nums = bb.names(bb.select(sales, types: (int, float)))
+#bb.table(bb.pipe(sales,
+  bb.mutate(quarter: bb.period("date", "quarter")),
+  bb.group-by("quarter", ..bb.each(nums, bb.mean),
+    ..bb.each(nums, bb.sd, suffix: "-sd")),
 ), digits: 2)
 ```)
 
@@ -442,19 +486,22 @@ $infinity$ and $-infinity$) is missing:
 
 = Statistics
 
-#fn("describe(t, ..names)")[
+#fn("describe(t, ..names, by: none)")[
   Summary statistics, one row per column (all columns by default): type, count of present and
   missing values, number of distinct values and, for number columns, mean, standard
-  deviation, minimum, quartiles and maximum.
+  deviation, minimum, quartiles and maximum. With `by:` (a column or an array of columns),
+  the statistics of each group, with the group's key columns first.
 ]
 
 #example(```
 #bb.table(bb.describe(sales, "units", "price", "region"), digits: 2)
 ```)
 
-#fn("corr(t, ..names)")[
-  Pearson correlations between number columns (all of them by default), as a frame with a
-  `column` column and one column per variable. Each pair uses the rows where both values are
+#fn("corr(t, ..names, method: \"pearson\")")[
+  Correlations between number columns (all of them by default), as a frame with a
+  `column` column and one column per variable. `method` is `"pearson"` (linear) or
+  `"spearman"` (Pearson's on the values' ranks, for any relation that steadily rises or
+  falls). Each pair uses the rows where both values are
   present; the result is `none` with fewer than two such rows or when a column doesn't vary.
 ]
 #fn("cov(t, ..names)")[
@@ -555,6 +602,20 @@ have gaps.
 )
 ```)
 
+For one series per group, `split` the frame and plot each part:
+
+#example(```
+#let by-region = bb.pipe(sales,
+  bb.mutate(month: "date.month()"),
+  bb.group-by("region", "month", units: bb.sum("units")),
+)
+#lq.diagram(width: 9cm, height: 5cm, xlabel: [Month], ylabel: [Units],
+  legend: (position: (100% + 0.5em, 0%)),
+  ..bb.split(by-region, "region").map(((region, f)) =>
+    lq.plot(..bb.col(f, ("month", "units")), mark: "o", label: region)),
+)
+```)
+
 #fn("hist(t, name, bins: 10)")[
   Counts a number column's values into bins, as a frame with columns `start`, `end` and
   `count`. `bins` is a whole number of equal-width bins between the smallest and largest value, or
@@ -586,3 +647,58 @@ have gaps.
   lq.boxplot(..b.values()),
 )
 ```)
+
+= Recipes
+
+Short answers to common questions. Most use formulas (in `mutate` and `filter`), which can
+run any Typst code.
+
+*Data from JSON, YAML or TOML.* `from-rows` takes an array of dictionaries, which is what
+Typst's loaders give for a list of records; missing keys become `none`.
+
+```typ
+#let orders = bb.from-rows(json(path("orders.json")))
+```
+
+*Text tests.* Formulas can call string methods and regular expressions.
+
+```typ
+bb.filter("product.contains(\"Co\")")
+bb.filter("region.starts-with(\"N\")")
+bb.mutate(code: "upper(region.slice(0, 1))")
+```
+
+*Dates.* Formulas give parts of a date, `period` gives months, quarters and weeks to group
+by, and subtracting dates gives a duration.
+
+```typ
+bb.mutate(month: "date.month()", day: "date.display(\"[weekday]\")")
+bb.mutate(age: bb.expr("(today - date).days()", today: datetime.today()))
+```
+
+*Categories from conditions* (pandas' `np.select`): an `if` chain in a formula, then
+`levels` so that the categories sort in that order.
+
+```typ
+bb.mutate(size: `if units >= 100 {"L"} else if units >= 50 {"M"} else {"S"}`)
+bb.levels(size: ("S", "M", "L"))
+```
+
+*Each row's share of its group.* Put the group's total on every row, then divide:
+
+#example(```
+#bb.table(bb.pipe(sales,
+  bb.group-by("region", "product", units: bb.sum("units")),
+  bb.mutate(region-units: bb.sum("units"), by: "region"),
+  bb.mutate(share: "units / region-units"),
+  bb.head(3),
+), format: (share: bb.percent(digits: 1)))
+```)
+
+*The top row of each group.* Sort, then keep the first row per group. For each customer's
+first order, sort by date instead, or number the orders with `row-number`.
+
+```typ
+bb.pipe(sales, bb.sort("units", desc: true), bb.head(1, by: "region"))
+bb.mutate(n: bb.row-number(), by: "customer")
+```

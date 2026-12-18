@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- `split` divides a frame into one frame per group, as `(key, frame)` pairs, e.g. for one plot series per group.
+- `period` gives a date's year, quarter, month, ISO week or day as text that sorts in time order, to group by.
+- `each` applies one aggregation or column operation to several columns, e.g. `group-by(t, "region", ..each(("a", "b"), mean))`.
+- `select` and `drop` take `types` and `matches` to pick columns by type or name.
+- `read-csv` takes `skip` (lines before the header), `comment` (a character starting lines to ignore), `header: false` and `names`.
+- Aggregations `weighted-mean(col, weights)` and `mode(col)`.
+- `describe` takes `by:` for statistics per group; `corr` takes `method: "spearman"`.
+- `value-counts` takes `normalize: true` for shares; `distinct` takes `keep: "last"`.
+- Column operations `cummin`, `cummax`, `cumprod`, `row-number`, `interpolate`, `qcut`, `clip` and `ewm`.
+- A Recipes section in the manual: JSON data, text and date formulas, categories from conditions, shares of a group, the top row of each group.
+
 ## 0.2.0 - 2026-12-14
 
 ### Added

@@ -98,3 +98,88 @@
 #assert(catch(() => bb.group-by(t, "g", m: bb.rolling(bb.mean("x"), 2))).contains("rolling is a column operation"))
 #assert(catch(() => bb.mutate(t, by: "g")).contains("use rename afterwards"))
 #assert(catch(() => bb.mutate(t, by: r => 1)).contains("use rename afterwards"))
+
+// running min, max and product; row numbers
+#let w2 = bb.from-cols((g: ("a", "b", "a", "a", "b"), x: (3, 5, none, 1, 2), f: (2.0, 0.5, 4.0, none, 2.0)))
+#assert.eq(bb.col(bb.mutate(w2, m: bb.cummin("x")), "m"), (3, 3, none, 1, 1))
+#assert.eq(bb.col(bb.mutate(w2, m: bb.cummax("x"), by: "g"), "m"), (3, 5, none, 3, 5))
+#assert.eq(bb.col(bb.mutate(w2, p: bb.cumprod("f")), "p"), (2.0, 1.0, 4.0, none, 8.0))
+#assert.eq(bb.col(bb.mutate(w2, p: bb.cumprod("x")), "p"), (3, 15, none, 15, 30))
+#assert.eq(bb.col(bb.mutate(w2, n: bb.row-number(), by: "g"), "n"), (1, 1, 2, 3, 2))
+#assert.eq(bb.col(bb.mutate(w2, n: bb.row-number()), "n"), (1, 2, 3, 4, 5))
+#assert.eq(bb.schema(bb.mutate(bb.head(w2, 0), n: bb.row-number())).n, int)
+#assert(catch(() => bb.mutate(bb.from-cols((x: (3037000500, 3037000500))), p: bb.cumprod("x"))).contains("too large for an integer"))
+#assert(catch(() => bb.row-number("x")).contains("expected no arguments"))
+#assert(catch(() => bb.cummin("x", 2)).contains("expected col"))
+
+// interpolate
+#let gaps = bb.from-cols((x: (none, 1, none, none, 4, none), g: ("a", "a", "a", "b", "b", "b")))
+#assert.eq(bb.col(bb.mutate(gaps, y: bb.interpolate("x")), "y"), (none, 1.0, 2.0, 3.0, 4.0, none))
+#assert.eq(bb.col(bb.mutate(gaps, y: bb.interpolate("x"), by: "g"), "y"), (none, 1.0, none, none, 4.0, none))
+#assert.eq(bb.col(bb.mutate(bb.from-cols((x: (float.inf, none, 1.0))), y: bb.interpolate("x")), "y"), (float.inf, none, 1.0))
+
+// qcut: pandas' qcut(x, 4, labels=False) + 1 (quartiles 2.5, 5 and 7.5)
+#let qs = bb.from-cols((x: (7, 1, 3, 9, 5, 2, 8, none)))
+#assert.eq(bb.col(bb.mutate(qs, q: bb.qcut("x", 4)), "q"), (3, 1, 2, 4, 2, 1, 4, none))
+#assert.eq(bb.col(bb.mutate(qs, q: bb.qcut("x", (0, 0.5, 1), labels: ("low", "high"))), "q"), ("high", "low", "low", "high", "low", "low", "high", none))
+#assert.eq(bb.levels(bb.mutate(qs, q: bb.qcut("x", 2, labels: ("low", "high")))).q, ("low", "high"))
+#assert.eq(bb.col(bb.mutate(qs, q: bb.qcut("x", (0.25, 0.75))), "q"), (1, none, 1, none, 1, none, none, none))
+#assert(catch(() => bb.mutate(bb.from-cols((x: (1, 1, 1, 2))), q: bb.qcut("x", 4))).contains("too many equal values"))
+#assert(catch(() => bb.qcut("x", 0)).contains("positive integer"))
+#assert(catch(() => bb.qcut("x", (0.5, 0.2))).contains("strictly increasing"))
+#assert(catch(() => bb.qcut("x", 2, labels: ("a",))).contains("one label per bin"))
+
+// clip
+#assert.eq(bb.col(bb.mutate(qs, c: bb.clip("x", lower: 2, upper: 8)), "c"), (7, 2, 3, 8, 5, 2, 8, none))
+#assert.eq(bb.col(bb.mutate(qs, c: bb.clip("x", upper: 5)), "c"), (5, 1, 3, 5, 5, 2, 5, none))
+#assert(catch(() => bb.clip("x")).contains("give lower, upper or both"))
+#assert(catch(() => bb.clip("x", lower: 3, upper: 1)).contains("must not be above"))
+
+// ewm: pandas' ewm(...).mean() (adjust=True)
+#let ew = bb.col(bb.mutate(bb.from-cols((x: (1, 2, none, 4))), e: bb.ewm("x", span: 3)), "e")
+#for (a, b) in ew.zip((1.0, 1.6666666666666667, none, 4.625 / 1.375)) {
+  assert(if b == none { a == none } else { calc.abs(a - b) < 1e-12 }, message: repr(ew))
+}
+#assert.eq(bb.col(bb.mutate(bb.from-cols((x: (2, 4))), e: bb.ewm("x", alpha: 1)), "e"), (2.0, 4.0))
+#assert(catch(() => bb.ewm("x")).contains("give span or alpha"))
+#assert(catch(() => bb.ewm("x", alpha: 0)).contains("alpha must be"))
+#assert(catch(() => bb.ewm("x", span: 0.5)).contains("span must be"))
+
+// period
+#let dts = bb.from-cols((d: (
+  datetime(year: 2025, month: 3, day: 4), datetime(year: 2024, month: 12, day: 30),
+  datetime(year: 2021, month: 1, day: 3, hour: 10, minute: 0, second: 0), none,
+)))
+#let per(u) = bb.col(bb.mutate(dts, p: bb.period("d", u)), "p")
+#assert.eq(per("year"), ("2025", "2024", "2021", none))
+#assert.eq(per("quarter"), ("2025-Q1", "2024-Q4", "2021-Q1", none))
+#assert.eq(per("month"), ("2025-03", "2024-12", "2021-01", none))
+#assert.eq(per("week"), ("2025-W10", "2025-W01", "2020-W53", none))
+#assert.eq(per("day"), ("2025-03-04", "2024-12-30", "2021-01-03", none))
+#assert(catch(() => bb.period("d", "decade")).contains("the unit must be"))
+#assert(catch(() => bb.mutate(bb.from-cols((d: (1,))), p: bb.period("d", "year"))).contains("needs a column of type datetime"))
+#assert(catch(() => bb.mutate(bb.from-cols((d: (datetime(hour: 1, minute: 0, second: 0),))), p: bb.period("d", "year"))).contains("times of day"))
+
+// each, in mutate too
+#assert.eq(bb.names(bb.mutate(w2, ..bb.each(("x", "f"), bb.cumsum, suffix: "-total"))), ("g", "x", "f", "x-total", "f-total"))
+#assert.eq(bb.each("x", bb.sum).keys(), ("x",))
+#assert(catch(() => bb.each(("x", "x"), bb.sum)).contains("listed twice"))
+#assert(catch(() => bb.each(("x",), x => x)).contains("must give an aggregation"))
+#assert(catch(() => bb.each(("x",))).contains("expected an array of column names"))
+
+// review fixes: column names are checked; cumprod overflow is exact; clip keeps ints
+#assert(catch(() => bb.cumsum(("a", "b"))).contains("must be a string"))
+#assert(catch(() => bb.cumsum(none)).contains("must be a string"))
+#assert(catch(() => bb.mean(("a", "b"))).contains("must be a string"))
+#assert(catch(() => bb.agg(("a", "b"), vs => 0)).contains("must be a string"))
+#assert(catch(() => bb.each(("x",), c => bb.mean((c, c)))).contains("must be a string"))
+#assert.eq(bb.col(bb.mutate(bb.from-cols((x: (-3037000499, 3037000499))), p: bb.cumprod("x")), "p"), (-3037000499, -9223372030926249001))
+#assert.eq(bb.col(bb.mutate(bb.from-cols((x: (-4611686018427387904, 2))), p: bb.cumprod("x")), "p"), (-4611686018427387904, -9223372036854775807 - 1))
+#assert(catch(() => bb.mutate(bb.from-cols((x: (4611686018427387904, 2))), p: bb.cumprod("x"))).contains("too large"))
+#assert(catch(() => bb.mutate(bb.from-cols((x: (-9223372036854775807 - 1, -1))), p: bb.cumprod("x"))).contains("too large"))
+#assert.eq(bb.col(bb.mutate(bb.from-cols((x: (5, 1))), p: bb.cumprod("x")), "p"), (5, 5))
+#assert.eq(bb.col(bb.mutate(bb.from-cols((n: (1, 2, 3))), c: bb.clip("n", upper: 2.0)), "c"), (1, 2, 2))
+#assert.eq(bb.col(bb.mutate(bb.from-cols((n: (1, 2, 3))), c: bb.clip("n", upper: 2.5)), "c"), (1.0, 2.0, 2.5))
+#assert(catch(() => bb.mutate(bb.from-cols((g: ("a", "b", "b"), x: (1, 2, 3))), q: bb.qcut("x", 2), by: "g")).contains("in one of the groups"))
+#assert.eq(bb.col(bb.mutate(bb.from-cols((x: (1, -9223372036854775807 - 1))), p: bb.cumprod("x")), "p"), (1, -9223372036854775807 - 1))
+#assert(catch(() => bb.mutate(bb.from-cols((x: (-1, -9223372036854775807 - 1))), p: bb.cumprod("x"))).contains("too large"))

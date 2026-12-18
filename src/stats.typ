@@ -1,6 +1,6 @@
-#import "frame.typ": fail, expect-frame, expect-columns, make, build, key-of, key-ids, all-missing, label-of, numeric, sortable, no-named, expect-unique
+#import "frame.typ": fail, expect-frame, expect-columns, make, build, key-of, key-ids, all-missing, label-of, numeric, sortable, no-named, expect-unique, take
 #import "agg.typ": present, quantile-sorted, variance-of
-#import "verbs.typ": verb
+#import "verbs.typ": verb, split, concat
 
 #let expect-numeric(fn, t, names) = for n in names {
   if t.schema.at(n) not in numeric and not all-missing(t.cols.at(n)) {
@@ -28,12 +28,7 @@
   if calc.abs(m) == float.inf { p.map(v => v / p.len()).sum() } else { m }
 }
 
-/// Summary statistics, one row per column: type, count of present and missing
-/// values, number of distinct values and, for number columns, mean, sd (n − 1),
-/// min, quartiles (type 7) and max. Names columns to describe, or all by default.
-#let describe = verb("describe", (t, ..names) => {
-  no-named("describe", names)
-  let names = if names.pos().len() == 0 { t.cols.keys() } else { names.pos() }
+#let describe-impl(t, names) = {
   expect-columns("describe", t, names)
   expect-unique("describe", names)
   let stats = ("column", "type", "count", "missing", "unique", "mean", "sd", "min", "q1", "median", "q3", "max")
@@ -70,6 +65,51 @@
   for (k, ty) in (column: str, type: str, count: int, missing: int, unique: int) { result.schema.insert(k, ty) }
   for k in stats.slice(5) { result.schema.insert(k, float) }
   result
+}
+
+/// Summary statistics, one row per column: type, count of present and missing
+/// values, number of distinct values and, for number columns, mean, sd (n − 1),
+/// min, quartiles (type 7) and max. Names columns to describe, or all by default.
+/// With `by:` (a column or an array of columns), the statistics of each group, with the
+/// group's key columns first.
+#let describe = verb("describe", (t, ..names, by: none) => {
+  no-named("describe", names)
+  let by = if by == none { () } else if type(by) == str { (by,) } else if type(by) == array { by }
+    else { fail("describe", "by must name the column(s) to group by, e.g. by: \"region\"") }
+  expect-columns("describe", t, by)
+  // the key columns aren't described
+  let names = if names.pos().len() == 0 { t.cols.keys().filter(n => n not in by) } else { names.pos() }
+  if by.len() == 0 { return describe-impl(t, names) }
+  for k in by {
+    if k in names { fail("describe", repr(k) + " is a by column, so it can't be described too") }
+    if k in ("column", "type", "count", "missing", "unique", "mean", "sd", "min", "q1", "median", "q3", "max") {
+      fail("describe", "the by column " + repr(k) + " clashes with a statistic's column; rename it first")
+    }
+  }
+  expect-columns("describe", t, names)
+  expect-unique("describe", names)
+  // computed once: a closure over `t` called per group would hash the whole frame each time
+  let key-schema = (:)
+  let key-levels = (:)
+  for k in by {
+    key-schema.insert(k, t.schema.at(k))
+    if k in t.levels { key-levels.insert(k, t.levels.at(k)) }
+  }
+  let parts = ()
+  for (key, f) in split(t, ..by) {
+    let d = describe-impl(f, names)
+    let key = if by.len() == 1 { (key,) } else { key }
+    let keys = (:)
+    for (k, v) in by.zip(key) { keys.insert(k, (v,) * d.n) }
+    parts.push(make(key-schema + d.schema, keys + d.cols, d.n, levels: key-levels))
+  }
+  if parts.len() == 0 { // no rows, so no groups: the columns alone
+    let d = describe-impl(take(t, ()), names)
+    let empty = (:)
+    for k in by + d.cols.keys() { empty.insert(k, ()) }
+    return make(key-schema + d.schema, empty, 0)
+  }
+  concat(..parts)
 })
 
 // Pearson correlation of two float arrays (none for missing), over the rows where
@@ -127,14 +167,40 @@
   result
 }
 
-/// Pearson correlations between number columns (all of them by default), as a
-/// frame with a `column` column and one column per variable. Each pair uses the
-/// rows where both values are present; `none` when there are fewer than two or a
-/// column doesn't vary.
-#let corr = verb("corr", (t, ..names) => {
+// Average ranks (1 for the smallest, ties sharing the mean of their ranks).
+// (Sorted as (value, row) pairs: a sort key closure would capture, and hash, the column.)
+#let average-ranks(xs) = {
+  let pairs = ()
+  for (i, x) in xs.enumerate() { pairs.push((x, i)) }
+  // runs of equal values, smallest first
+  let (runs, prev) = ((), none)
+  for (k, (x, i)) in pairs.sorted().enumerate() {
+    if k > 0 and x == prev { runs.last().push(i) } else { runs.push((i,)) }
+    prev = x
+  }
+  let out = (0.0,) * xs.len()
+  let pos = 0
+  for run in runs {
+    for i in run { out.at(i) = pos + (run.len() + 1) / 2 }
+    pos += run.len()
+  }
+  out
+}
+
+/// Correlations between number columns (all of them by default), as a frame with a
+/// `column` column and one column per variable. Each pair uses the rows where both values
+/// are present; `none` when there are fewer than two or a column doesn't vary.
+/// - method: "pearson" (default, linear) or "spearman" (Pearson's on the values' ranks,
+///   for any steadily rising or falling relation).
+#let corr = verb("corr", (t, ..names, method: "pearson") => {
   no-named("corr", names)
+  if method not in ("pearson", "spearman") { fail("corr", "method must be \"pearson\" or \"spearman\", found " + repr(method)) }
   pair-matrix("corr", t, names, (x, y, same) => {
-    let v = pearson(x, y)
+    let v = if method == "pearson" { pearson(x, y) } else {
+      let (a, b) = ((), ())
+      for (u, w) in x.zip(y) { if u != none and w != none { a.push(u); b.push(w) } }
+      pearson(average-ranks(a), average-ranks(b))
+    }
     if same and v != none { 1.0 } else { v }
   })
 })

@@ -1,5 +1,5 @@
 #import "frame.typ": fail, expect-frame, expect-columns, numeric, type-name
-#import "agg.typ": is-agg, expect-input
+#import "agg.typ": is-agg, expect-input, input-of
 
 // A float with exactly `d` decimals, e.g. 2.5 → "2.50" (infinities and NaN as is).
 // Halves round away from zero. Past about 15 significant digits rounding adds noise, so
@@ -131,7 +131,7 @@
     let cells = names.zip(fmts).map(((n, f)) => {
       let a = totals.at(n, default: none)
       if is-agg(a) {
-        let v = (a.reduce)(if a.col == none { range(t.n) } else { t.cols.at(a.col) })
+        let v = (a.reduce)(input-of(t, a))
         // `digits` also applies to a float total, such as a mean, in an int column
         let f = if n not in format and digits != none and type(v) == float { float-value } else { f }
         [#f(v)]

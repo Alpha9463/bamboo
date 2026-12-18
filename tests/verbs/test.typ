@@ -107,3 +107,43 @@
 #assert.eq(bb.col(bb.pipe(hg, bb.sort("x", desc: true), bb.head(1, by: "g")), "x"), (6, 5, 4))
 #assert(catch(() => bb.head(hg, 2, by: "nope")).contains("no column named \"nope\""))
 #assert(catch(() => bb.tail(hg, 2, by: 3)).contains("by must name"))
+
+// select and drop by type and name
+#let wide = bb.from-cols((id: ("a",), q1: (1,), q2: (2.5,), note: ("x",), q10: (3,)))
+#assert.eq(bb.names(bb.select(wide, types: (int, float))), ("q1", "q2", "q10"))
+#assert.eq(bb.names(bb.select(wide, "id", types: int)), ("id", "q1", "q10"))
+#assert.eq(bb.names(bb.select(wide, matches: regex("^q[0-9]$"))), ("q1", "q2"))
+#assert.eq(bb.names(bb.select(wide, matches: "q1")), ("q1", "q10"))
+#assert.eq(bb.names(bb.select(wide, types: int, matches: "1")), ("q1", "q10"))
+#assert.eq(bb.names(bb.drop(wide, types: str)), ("q1", "q2", "q10"))
+#assert.eq(bb.names(bb.pipe(wide, bb.select("id", matches: "note"))), ("id", "note"))
+#assert(catch(() => bb.select(wide, types: "int")).contains("types must be a type"))
+#assert(catch(() => bb.select(wide, matches: 1)).contains("matches must be text or a regex"))
+
+// distinct keeping the last row
+#let dk = bb.from-cols((k: (1, 2, 1, 2, 3), v: ("a", "b", "c", "d", "e")))
+#assert.eq(bb.col(bb.distinct(dk, "k", keep: "last"), "v"), ("c", "d", "e"))
+#assert.eq(bb.col(bb.distinct(dk, "k"), "v"), ("a", "b", "e"))
+#assert.eq(bb.col(bb.distinct(dk, keep: "last"), "v"), ("a", "b", "c", "d", "e"))
+#assert(catch(() => bb.distinct(dk, keep: "none")).contains("keep must be"))
+
+// value-counts as shares
+#let vc = bb.value-counts(dk, "k", normalize: true)
+#assert.eq(bb.names(vc), ("k", "share"))
+#assert.eq(bb.col(vc, "share"), (0.4, 0.4, 0.2))
+#assert.eq(bb.schema(bb.value-counts(bb.head(dk, 0), "k", normalize: true)).share, float)
+#assert(catch(() => bb.value-counts(bb.rename(dk, share: "v"), "share", normalize: true)).contains("named \"share\""))
+
+// split: (key, frame) pairs in group-by order
+#let sp = bb.split(bb.from-cols((g: ("b", "a", none, "b"), h: (1, 1, 1, 2), x: (1, 2, 3, 4))), "g")
+#assert.eq(sp.map(((k, f)) => (k, bb.col(f, "x"))), (("a", (2,)), ("b", (1, 4)), (none, (3,))))
+#let sp2 = bb.split(bb.from-cols((g: ("b", "a", "b"), h: (2, 1, 1))), "g", "h")
+#assert.eq(sp2.map(((k, f)) => k), (("a", 1), ("b", 1), ("b", 2)))
+#let sl = bb.split(bb.levels(bb.from-cols((g: ("lo", "hi", "lo"))), g: ("lo", "hi")), "g")
+#assert.eq(sl.map(((k, f)) => k), ("lo", "hi"))
+#assert.eq(bb.levels(sl.first().last()), (g: ("lo", "hi")))
+#assert.eq(bb.split(bb.head(dk, 0), "k"), ())
+#assert(catch(() => bb.split(dk)).contains("name at least one column"))
+#assert.eq(bb.names(bb.value-counts(bb.from-cols((count: (1, 1))), "count", normalize: true)), ("count", "share"))
+#assert(catch(() => bb.value-counts(bb.from-cols((count: (1, 1))), "count")).contains("named \"count\""))
+#assert.eq(bb.split(bb.from-cols(("rows of": (1, 1))), "rows of").len(), 1)

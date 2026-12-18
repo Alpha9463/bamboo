@@ -130,3 +130,20 @@
 #assert.eq(bb.pipe(vc, bb.value-counts("k")), bb.value-counts(vc, "k"))
 #assert.eq(bb.nrow(bb.value-counts(bb.head(vc, 0), "k")), 0)
 #assert(catch(() => bb.value-counts(bb.rename(vc, count: "m"), "count")).contains("rename the column"))
+
+// weighted-mean, mode and each
+#let gw = bb.from-cols((g: ("a", "a", "b", "b", "c"), p: (10, 20, 5.5, none, 1), u: (1, 3, 2, 9, 0), s: ("x", "y", "y", "y", "z")))
+#let r = bb.group-by(gw, "g", wm: bb.weighted-mean("p", "u"), m: bb.mode("s"), ..bb.each(("p", "u"), bb.sum), ..bb.each(("p", "u"), bb.max, suffix: "-max"))
+#assert.eq(bb.col(r, "wm"), (17.5, 5.5, none))
+#assert.eq(bb.col(r, "m"), ("x", "y", "z"))
+#assert.eq(bb.names(r), ("g", "wm", "m", "p", "u", "p-max", "u-max"))
+#assert.eq(bb.col(bb.group-by(bb.from-cols((v: (3, 1, 3, 1, 2))), m: bb.mode("v")), "m"), (1,))
+#assert.eq(bb.col(bb.group-by(bb.from-cols((v: (none,))), m: bb.mode("v")), "m"), (none,))
+#assert.eq(bb.schema(bb.group-by(bb.head(gw, 0), "g", wm: bb.weighted-mean("p", "u"))).wm, float)
+#assert(catch(() => bb.group-by(gw, w: bb.weighted-mean("p", "s"))).contains("but \"s\" has type str"))
+#assert(catch(() => bb.group-by(gw, w: bb.weighted-mean("p", "nope"))).contains("no column named \"nope\""))
+#assert(catch(() => bb.weighted-mean("p")).contains("expected col and weights"))
+// in mutate (per group), rolling and table totals
+#assert.eq(bb.col(bb.mutate(gw, w: bb.weighted-mean("p", "u"), by: "g"), "w"), (17.5, 17.5, 5.5, 5.5, none))
+#assert.eq(bb.col(bb.mutate(gw, w: bb.rolling(bb.weighted-mean("p", "u"), 2)), "w"), (none, 17.5, 14.2, 5.5, none))
+#assert(repr(bb.table(gw, totals: (p: bb.weighted-mean("p", "u")))).contains("[13.5]"))

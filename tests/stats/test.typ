@@ -193,3 +193,22 @@
 }
 #assert.eq(bb.box-stats(bb.from-cols((v: (6.6646608447007e-310, -8.9611808335e-314))), "v", whisker: 0.5).outliers, ())
 #assert.eq(bb.col(bb.cov(bb.from-cols((a: (1, none), b: (none, 2)))), "b"), (none, none))
+
+// describe by group
+#let dg = bb.from-cols((g: ("b", "a", "b", "a"), x: (1, 2, 3, 6), s: ("u", "v", "u", "w")))
+#let d = bb.describe(dg, by: "g")
+#assert.eq(bb.names(d).slice(0, 3), ("g", "column", "type"))
+#assert.eq(bb.col(d, "g"), ("a", "a", "b", "b"))
+#assert.eq(bb.col(d, "column"), ("x", "s", "x", "s"))
+#assert.eq(bb.col(d, "mean"), (4.0, none, 2.0, none))
+#assert.eq(bb.col(bb.describe(dg, "x", by: "g"), "unique"), (2, 2))
+#assert.eq(bb.names(bb.describe(bb.head(dg, 0), by: "g")), bb.names(d))
+#assert.eq(bb.nrow(bb.describe(bb.head(dg, 0), by: "g")), 0)
+#assert(catch(() => bb.describe(dg, "g", by: "g")).contains("is a by column"))
+#assert(catch(() => bb.describe(bb.rename(dg, mean: "g"), by: "mean")).contains("clashes with a statistic"))
+
+// Spearman correlation (scipy.stats.spearmanr)
+#let sc = bb.corr(bb.from-cols((x: (1, 2, 3, 4, 5, none), y: (1, 1, 2, 0, 3, 7), z: (1, 4, 9, 16, 25, 36))), method: "spearman")
+#assert(calc.abs(bb.col(sc, "y").first() - 0.35909242322980395) < 1e-15)
+#assert.eq(bb.col(sc, "z").first(), 1.0)
+#assert(catch(() => bb.corr(dg, "x", method: "kendall")).contains("method must be"))

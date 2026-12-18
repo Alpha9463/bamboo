@@ -185,14 +185,19 @@
 ///   datetimes. Values it doesn't match are still read as ISO dates (`2025-03-01`). A format
 ///   of digits only, such as `"[year][month][day]"`, also reads as numbers, which are
 ///   detected first: force the column with `schema: (day: "date")`.
+/// - skip: lines to skip before the header, e.g. a title above the table.
+/// - comment: a character that marks lines to ignore when they start with it, e.g. `"#"`.
+/// - header: `false` when the first line already holds data; give `names` then.
+/// - names: the column names, replacing the header's (or naming the columns without one).
 /// - engine: `"plugin"` (fast, default) or `"typst"` (pure Typst, same results and
 ///   errors, except that malformed CSV, such as a row with too few fields, stops with
 ///   Typst's own `csv()` error).
 ///
-/// Row numbers in error messages count the header as row 1 and skip blank lines.
+/// Row numbers in error messages count the header (or with `header: false`, the line before
+/// the data) as row 1, and leave out blank, skipped and comment lines.
 /// Integers have at most 18 digits; longer ones are read as floats (force `str` for IDs).
 /// Numbers too large or small for a float become infinity or ±0.0, as with `float()`.
-#let read-csv(source, schema: (:), na: ("", "NA"), delimiter: ",", trim: false, thousands: none, decimal: ".", date-format: none, engine: "plugin") = {
+#let read-csv(source, schema: (:), na: ("", "NA"), delimiter: ",", trim: false, thousands: none, decimal: ".", date-format: none, skip: 0, comment: none, header: true, names: none, engine: "plugin") = {
   let data = if type(source) == bytes { source }
     else if type(source) == path { read(source, encoding: none) }
     else if type(source) == str {
@@ -214,6 +219,52 @@
     fail("read-csv", "thousands and decimal must differ (the decimal separator is " + repr(decimal) + "); for \"1.234,5\" pass thousands: \".\", decimal: \",\"")
   }
   if date-format != none and type(date-format) != str { fail("read-csv", "date-format must be a string such as \"[day]/[month]/[year]\"") }
+  if type(skip) != int or skip < 0 { fail("read-csv", "skip must be a number of lines (0 or more)") }
+  if comment != none and (type(comment) != str or comment.codepoints().len() != 1 or comment in ("\"", "\n", "\r", delimiter)) {
+    fail("read-csv", "comment must be a single character other than a quote, a line break or the delimiter, e.g. \"#\"")
+  }
+  if type(header) != bool { fail("read-csv", "header must be true or false") }
+  if names != none and (type(names) != array or names.len() == 0 or names.any(n => type(n) != str or n == "")) {
+    fail("read-csv", "names must be an array of non-empty column names, e.g. (\"date\", \"units\")")
+  }
+  if not header and names == none { fail("read-csv", "without a header, give the column names, e.g. names: (\"date\", \"units\")") }
+  // The options that change the lines are applied here, before either engine, so both
+  // read the same text.
+  if skip > 0 or comment != none or names != none {
+    // shortcut: text that isn't UTF-8 stops here with Typst's own error, as Typst can't catch it
+    let s = str(data).trim("\u{feff}", at: start) // a byte order mark would land in the data
+    // line breaks below are "\n"; old Mac files end lines with "\r" alone, as the first
+    // line break tells
+    // shortcut: a lone "\r" inside a quoted field there becomes "\n"; fine for real files
+    let br = s.match(regex("\r\n?|\n"))
+    if br != none and br.text == "\r" { s = s.replace("\r", "\n") }
+    if skip > 0 {
+      let lines = s.split("\n")
+      s = lines.slice(calc.min(skip, lines.len())).join("\n", default: "")
+      if s.trim() == "" { fail("read-csv", "skip: " + str(skip) + " leaves no lines to read") }
+    }
+    // shortcut: a comment line inside a multi-line quoted field is removed too; fine for real files
+    if comment != none { s = s.replace(regex("(?m)^" + re-escape(comment) + ".*(?:\n|$)"), "") }
+    if names != none {
+      // The first record (after blank lines): a field opens a quote only at its start, and a
+      // quoted field may hold delimiters, doubled quotes and line breaks.
+      let d = re-escape(delimiter)
+      let field = "(?:\"(?:[^\"]|\"\")*\"[^" + d + "\r\n]*|[^\"" + d + "\r\n][^" + d + "\r\n]*)?"
+      let record = regex("^(?:\r?\n)*(" + field + "(?:" + d + field + ")*)(?:\r?\n)?")
+      // the header gives way to the names
+      if header { s = s.slice(s.match(record).end) }
+      // a clear error for a wrong number of names (the engines' own would count the names as
+      // the first row); an empty match (e.g. an unclosed quote) is left to the engines
+      let first = s.match(record).captures.first()
+      if first != "" {
+        let k = csv(bytes(first), delimiter: delimiter).first().len()
+        if k != names.len() { fail("read-csv", "names has " + str(names.len()) + " names, but the data has " + str(k) + " columns") }
+      }
+      let quoted = names.map(n => "\"" + n.replace("\"", "\"\"") + "\"")
+      s = quoted.join(delimiter) + "\n" + s
+    }
+    data = bytes(s)
+  }
   let rules = (
     thousands: thousands,
     decimal: decimal,
