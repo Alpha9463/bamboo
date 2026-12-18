@@ -1,7 +1,7 @@
 // Column operations for `mutate`: each sees a whole column (one group at a time with
 // `by:`), in row order, and gives one value per row.
 #import "frame.typ": fail, type-name, numeric, sortable, label-of, int-lo, int-hi
-#import "agg.typ": is-agg, agg-args, quantile-sorted, present
+#import "agg.typ": is-agg, agg-args, quantile-sorted, present, variance-of
 
 #let op-tag = "bamboo-column-op/1"
 
@@ -428,4 +428,121 @@
     out.insert(c + suffix, a)
   }
   out
+}
+
+// Column names for a row-wise op: at least one, as separate arguments.
+#let row-cols(fn, args) = {
+  let cols = args.pos()
+  if args.named().len() > 0 or cols.len() == 0 or cols.any(c => type(c) != str) {
+    fail(fn, "expected column names, e.g. " + fn + "(\"q1\", \"q2\", \"q3\") (spread an array with ..)")
+  }
+  if cols.dedup().len() != cols.len() { fail(fn, "a column is listed twice") }
+  cols
+}
+
+/// Sum across columns, row by row, skipping missing values (0 when all are missing), e.g.
+/// `total: row-sum("q1", "q2", "q3", "q4")`; spread an array of names with `..`.
+#let row-sum(..args) = {
+  let cols = row-cols("row-sum", args)
+  make-op("row-sum", cols, rows => {
+    let out = ()
+    for r in rows {
+      // a row with a float sums in floats, so the order of the columns doesn't matter
+      let s = 0
+      for v in r { if type(v) == float { s = 0.0; break } }
+      for v in r {
+        if v == none { continue }
+        if type(v) == int and type(s) == int and ((v > 0 and s > int-hi - v) or (v < 0 and s < int-lo - v)) {
+          fail("row-sum", "a sum is too large for an integer; convert the columns to float first")
+        }
+        s += v
+      }
+      out.push(if s != s { none } else { s }) // ∞ + −∞ has no value
+    }
+    out
+  }, needs: numeric, gives: "same", multi: true)
+}
+
+/// Mean across columns, row by row, of the present values (`none` when all are missing).
+#let row-mean(..args) = {
+  let cols = row-cols("row-mean", args)
+  make-op("row-mean", cols, rows => {
+    let out = ()
+    for r in rows {
+      let (s, n) = (0.0, 0)
+      for v in r { if v != none { s += v; n += 1 } }
+      let m = if n == 0 { none } else { s / n }
+      out.push(if m != m { none } else { m })
+    }
+    out
+  }, needs: numeric, gives: float, multi: true)
+}
+
+/// Each value's share of the column's total (of its group's, with `by:`): 0.25 for a
+/// quarter. `none` when the total is 0.
+#let share(..args) = {
+  let (col,) = agg-args("share", args, "col")
+  make-op("share", col, vs => {
+    let total = 0.0
+    for v in vs { if v != none { total += v } }
+    let out = ()
+    for v in vs {
+      let r = if v == none or total == 0 { none } else { v / total }
+      out.push(if r != r { none } else { r })
+    }
+    out
+  }, needs: numeric, gives: float)
+}
+
+/// Standard scores: how many standard deviations (n − 1) each value is from the mean of the
+/// column (of its group, with `by:`). `none` with fewer than two values or no spread.
+#let zscore(..args) = {
+  let (col,) = agg-args("zscore", args, "col")
+  make-op("zscore", col, vs => {
+    let v = variance-of(vs)
+    let p = present(vs)
+    let out = ()
+    if v == none or v != v or v == 0 { return (none,) * vs.len() } // no spread
+    let (m, sd) = (p.map(float).sum() / p.len(), calc.sqrt(v))
+    for x in vs {
+      let z = if x == none { none } else { (x - m) / sd }
+      out.push(if z != z { none } else { z })
+    }
+    out
+  }, needs: numeric, gives: float)
+}
+
+/// Rescales numbers to run from 0 (the smallest) to 1 (the largest) in the column (or its
+/// group, with `by:`). `none` when all values are equal.
+#let rescale(..args) = {
+  let (col,) = agg-args("rescale", args, "col")
+  make-op("rescale", col, vs => {
+    let p = present(vs)
+    if p.len() == 0 { return (none,) * vs.len() }
+    let (lo, hi) = (float(calc.min(..p)), float(calc.max(..p)))
+    let out = ()
+    for x in vs {
+      let r = if x == none or hi == lo { none } else { (x - lo) / (hi - lo) }
+      out.push(if r != r { none } else { r })
+    }
+    out
+  }, needs: numeric, gives: float)
+}
+
+/// An index against the first present value (of each group, with `by:`), in row order:
+/// `rebase("price")` makes the first value 100 and the others relative to it, e.g. 110
+/// for 10% higher. `base` sets the starting value. `none` when the first value is 0.
+#let rebase(..args, base: 100) = {
+  let (col,) = agg-args("rebase", args, "col")
+  if type(base) not in numeric or base != base { fail("rebase", "base must be a number, e.g. 100") }
+  make-op("rebase", col, vs => {
+    let first = none
+    for v in vs { if v != none { first = v; break } }
+    let out = ()
+    for v in vs {
+      let r = if v == none or first == none or first == 0 { none } else { v / first * base }
+      out.push(if r == none or r != r { none } else { float(r) })
+    }
+    out
+  }, needs: numeric, gives: float)
 }

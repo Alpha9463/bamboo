@@ -8,7 +8,12 @@
 #let typed-results(t, result, specs) = {
   for (name, a) in specs {
     if a.gives == none { continue }
-    let src = if type(a.col) == str { t.schema.at(a.col) } // "same" is only for one column
+    // "same" for several columns: float if any of them is, else the first one's type
+    let src = if type(a.col) == str { t.schema.at(a.col) } else if type(a.col) == array {
+      let ty = t.schema.at(a.col.first())
+      for c in a.col { if t.schema.at(c) == float { ty = float } }
+      ty
+    }
     if all-missing(result.cols.at(name)) {
       result.schema.insert(name, if a.gives == "same" { src } else { a.gives })
     } else if a.gives == "same" and src == float and result.schema.at(name) == int {

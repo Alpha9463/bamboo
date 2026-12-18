@@ -1,5 +1,6 @@
 #import "frame.typ": fail, expect-frame, expect-columns, make, build, key-of, key-ids, all-missing, label-of, numeric, sortable, no-named, expect-unique, take
 #import "agg.typ": present, quantile-sorted, variance-of
+#import "dist.typ": t-p-value, t-quantile, chisq-p-value
 #import "verbs.typ": verb, split, concat
 
 #let expect-numeric(fn, t, names) = for n in names {
@@ -213,53 +214,96 @@
   pair-matrix("cov", t, names, (x, y, same) => covariance(x, y))
 })
 
-// ln Γ(x) for x ≥ 0.5 (Lanczos, g = 7, n = 9: about 15 significant digits).
-#let lanczos = (0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
-  -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7)
-#let ln-gamma(x) = {
-  let z = x - 1
-  let s = lanczos.first()
-  for i in range(1, 9) { s += lanczos.at(i) / (z + i) }
-  let w = z + 7.5
-  0.5 * calc.ln(2 * calc.pi) + (z + 0.5) * calc.ln(w) - w + calc.ln(s)
+// Mean, sample variance and count of present floats.
+// `group` (or none) names the group in errors.
+#let sample-of(fn, col, group, values) = {
+  let p = present(floats(fn, col, values))
+  if p.len() < 2 { fail(fn, "needs at least two values in " + repr(col) + if group != none { " of group " + repr(group) } else { "" }) }
+  (m: mean-of(p), v: variance-of(p), n: p.len())
 }
 
-// The continued fraction of the incomplete beta function (modified Lentz, as in
-// Numerical Recipes' betacf); it converges in about √max(a, b) steps.
-#let beta-cf(a, b, x) = {
-  let tiny = 1e-300
-  let fix(v) = if calc.abs(v) < tiny { tiny } else { v }
-  let c = 1.0
-  let d = 1 / fix(1 - (a + b) * x / (a + 1))
-  let h = d
-  for m in range(1, 100000) {
-    let aa = m * (b - m) * x / ((a - 1 + 2 * m) * (a + 2 * m))
-    d = 1 / fix(1 + aa * d)
-    c = fix(1 + aa / c)
-    h *= d * c
-    aa = -(a + m) * (a + b + m) * x / ((a + 2 * m) * (a + 1 + 2 * m))
-    d = 1 / fix(1 + aa * d)
-    c = fix(1 + aa / c)
-    h *= d * c
-    if calc.abs(d * c - 1) < 1e-15 { break }
+/// Student's t-test of a number column's mean, as a dictionary with `statistic`, `df`,
+/// `p-value` (two-sided), `estimate` and a confidence interval `ci-low`, `ci-high` at `level`.
+/// `statistic` and `p-value` are `none` when the values have no spread.
+/// - Without `by`, against `mu` (default 0): `estimate` is the mean. For paired values,
+///   test their differences: `t-test(mutate(t, d: "after - before"), "d")`.
+/// - With `by`, a column with exactly two groups (rows with a missing group are left out):
+///   `estimate` is the first group's mean minus the second's, in `group-by`'s order, tested
+///   against a difference of `mu`, and `groups` names them. Welch's test by default;
+///   `equal-var: true` for Student's pooled one.
+#let t-test(t, col, by: none, mu: 0, equal-var: false, level: 0.95) = {
+  expect-frame("t-test", t)
+  expect-columns("t-test", t, (col,))
+  expect-numeric("t-test", t, (col,))
+  if type(mu) not in numeric or mu != mu { fail("t-test", "mu must be a number") }
+  if type(equal-var) != bool { fail("t-test", "equal-var must be true or false") }
+  if type(level) not in numeric or not (level > 0 and level < 1) { fail("t-test", "level must be a number between 0 and 1, e.g. 0.95") }
+  let (est, se, df, groups) = if by == none {
+    let (m, v, n) = sample-of("t-test", col, none, t.cols.at(col))
+    (m - mu, calc.sqrt(v / n), n - 1, none)
+  } else {
+    if type(by) != str { fail("t-test", "by must name one column, e.g. by: \"group\"") }
+    expect-columns("t-test", t, (by,))
+    let parts = split(t, by).filter(((k, f)) => k != none)
+    if parts.len() != 2 { fail("t-test", "by needs exactly two groups, but " + repr(by) + " has " + str(parts.len())) }
+    let ((k1, f1), (k2, f2)) = parts
+    let a = sample-of("t-test", col, k1, f1.cols.at(col))
+    let b = sample-of("t-test", col, k2, f2.cols.at(col))
+    let (se, df) = if equal-var {
+      let pooled = ((a.n - 1) * a.v + (b.n - 1) * b.v) / (a.n + b.n - 2)
+      (calc.sqrt(pooled * (1 / a.n + 1 / b.n)), a.n + b.n - 2)
+    } else {
+      let (qa, qb) = (a.v / a.n, b.v / b.n)
+      let denom = qa * qa / (a.n - 1) + qb * qb / (b.n - 1)
+      (calc.sqrt(qa + qb), if denom == 0 { a.n + b.n - 2 } else { (qa + qb) * (qa + qb) / denom })
+    }
+    (a.m - b.m - mu, se, df, (k1, k2))
   }
-  h
+  let stat = if se == 0 { none } else { est / se }
+  let half = if se == 0 { 0.0 } else { t-quantile(1 - level, df) * se }
+  let center = est + mu // the mean, or the difference of means
+  let out = (
+    statistic: stat,
+    df: df,
+    p-value: if stat == none { none } else { t-p-value(stat, df) },
+    estimate: center,
+    ci-low: center - half,
+    ci-high: center + half,
+  )
+  if groups != none { out.insert("groups", groups) }
+  out
 }
 
-// The regularized incomplete beta function I_x(a, b), with y = 1 − x passed in so that
-// x close to 1 keeps its precision.
-#let beta-inc(a, b, x, y) = {
-  if x <= 0 { return 0.0 }
-  if y <= 0 { return 1.0 }
-  let front = calc.exp(ln-gamma(a + b) - ln-gamma(a) - ln-gamma(b) + a * calc.ln(x) + b * calc.ln(y))
-  if x < (a + 1) / (a + b + 2) { front * beta-cf(a, b, x) / a } else { 1 - front * beta-cf(b, a, y) / b }
-}
-
-// Two-sided p-value of a t statistic with `df` degrees of freedom.
-#let t-p-value(t, df) = {
-  let t2 = t * t
-  if t2 == float.inf { return 0.0 }
-  calc.min(1.0, calc.max(0.0, beta-inc(df / 2, 0.5, df / (df + t2), t2 / (df + t2))))
+/// Pearson's chi-square test of whether two columns are independent, from the counts of
+/// their combinations (rows with a missing value in either are left out), as a dictionary
+/// with `statistic`, `df` and `p-value`. A 2 × 2 table gets Yates' continuity correction, as
+/// in SciPy and R, unless `correction: false`.
+#let chisq-test(t, row, col, correction: true) = {
+  expect-frame("chisq-test", t)
+  expect-columns("chisq-test", t, (row, col))
+  if row == col { fail("chisq-test", "give two different columns") }
+  if type(correction) != bool { fail("chisq-test", "correction must be true or false") }
+  let (counts, rs, cs, n) = ((:), (:), (:), 0)
+  for ((v, w), (a, b)) in array.zip(t.cols.at(row), t.cols.at(col)).zip(array.zip(key-ids(t, (row,)), key-ids(t, (col,)))) {
+    if v == none or w == none { continue }
+    let k = a + "\u{0}" + b
+    counts.insert(k, counts.at(k, default: 0) + 1)
+    rs.insert(a, rs.at(a, default: 0) + 1)
+    cs.insert(b, cs.at(b, default: 0) + 1)
+    n += 1
+  }
+  if rs.len() < 2 or cs.len() < 2 { fail("chisq-test", "each column needs at least two different values") }
+  let df = (rs.len() - 1) * (cs.len() - 1)
+  let stat = 0.0
+  for (a, ra) in rs {
+    for (b, cb) in cs {
+      let e = ra * cb / n
+      let d = counts.at(a + "\u{0}" + b, default: 0) - e
+      if correction and df == 1 { d = calc.max(0, calc.abs(d) - 0.5) }
+      stat += d * d / e
+    }
+  }
+  (statistic: stat, df: df, p-value: chisq-p-value(stat, df))
 }
 
 // Solves the symmetric positive semi-definite system `a x = b` by Gauss-Jordan

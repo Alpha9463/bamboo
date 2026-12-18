@@ -44,20 +44,22 @@ What it covers:
   value a formula uses is missing, `mutate` gives `none` and `filter` leaves the row out.
   Formulas run about twice as fast as functions.
 - **Transforming:** `select` and `drop` (by name, type or pattern), `rename`, `filter`,
-  `mutate`, `sort`, `head`, `tail`, `group-by` with 15 aggregations (`each` applies one to
+  `mutate`, `sort`, `head`, `tail`, `group-by` with 22 aggregations (`each` applies one to
   many columns), `split` (one frame per group), `pivot` (with totals and shares), `unpivot`
   and `join` (inner, left, full, semi, anti; keys may have different names). Every verb
   works directly or as a step in `pipe`; `concat(a, b, …)` stacks frames.
 - **Column operations:** `mutate` takes running totals, minimums, maximums and products,
   row numbers, previous and next values, differences, percentage changes, ranks, moving and
-  exponential averages, bins (`cut`, `qcut`), calendar periods (`period`), clipping,
-  interpolation and forward or backward fills, such as `prev: bb.lag("units")`, and
+  exponential averages, bins (`cut`, `qcut`), calendar periods (`period`), shares, z-scores,
+  rescaling, indexes against a base (`rebase`), sums and means across columns (`row-sum`),
+  clipping, interpolation and forward or backward fills, such as `prev: bb.lag("units")`, and
   aggregations such as `total: bb.sum("units")`. With `by: "region"` they work per group.
 - **Cleaning:** `drop-missing`, `fill-missing`, `replace`, `value-counts` and `distinct`.
 - **Ordered categories:** `levels(t, size: ("S", "M", "L"))` makes sorting, grouping and
   pivoting follow that order (and `value-counts` within equal counts); `cut` bins get one automatically.
-- **Statistics:** `describe` (also per group), `corr` (Pearson or Spearman), `cov` and `ols`
-  (least squares with standard errors, p-values and R²).
+- **Statistics:** `describe` (also per group), `corr` (Pearson or Spearman), `cov`, `ols`
+  (least squares with standard errors, p-values and R²), `t-test` and `chisq-test`, and
+  aggregations for standard errors, confidence intervals, skewness, kurtosis and growth rates.
 - **Output:** `table` renders a frame, with number formats (`number(thousands: ",")`,
   `percent()`), a totals row, group headings and highlighted cells; `col`, `split`, `hist`
   and `box-stats` feed [Lilaq](https://typst.app/universe/package/lilaq) plots.

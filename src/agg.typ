@@ -1,4 +1,5 @@
 #import "frame.typ": fail, type-name, numeric, sortable, expect-columns, all-missing, int-lo, int-hi
+#import "dist.typ": t-quantile
 
 // An aggregation for `group-by`: the column it reads (`none`: the whole group)
 // and how it reduces a group's values. `needs` limits the column types it accepts.
@@ -69,6 +70,9 @@
 #let variance-of(vs) = {
   let p = present(vs).map(float) // floats: int squares and sums could overflow
   if p.len() < 2 { return none }
+  // equal (finite) values have no spread, even when rounding in their float mean would
+  // leave about 1e-34, which a t-test or z-score then divides by
+  if calc.min(..p) == calc.max(..p) and calc.abs(p.first()) < float.inf { return 0.0 }
   let m = p.sum() / p.len()
   let ss = 0.0
   for v in p { ss += (v - m) * (v - m) }
@@ -196,6 +200,86 @@
   // a column holds one type (or ints and floats), so the values sort if the first does
   if type(best.first()) in sortable { best.sorted().first() } else { best.first() }
 }, gives: "same")
+
+/// Standard error of the mean: sd / √n; `none` for fewer than two values.
+#let se(..args) = make-agg("se", agg-args("se", args, "col").first(), vs => {
+  let v = variance-of(vs)
+  if v == none { none } else { calc.sqrt(v / present(vs).len()) }
+}, needs: numeric, gives: float)
+
+/// Interquartile range: the third quartile minus the first (type 7).
+#let iqr(..args) = make-agg("iqr", agg-args("iqr", args, "col").first(), vs => {
+  let p = present(vs).sorted()
+  if p.len() == 0 { none } else { quantile-sorted(p, 0.75) - quantile-sorted(p, 0.25) }
+}, needs: numeric, gives: float)
+
+// The mean and the central moments m2, m3, m4 of present values, as floats. Equal values
+// give 0 exactly (their float mean can be off by a rounding error, leaving m2 ≈ 1e-34).
+#let moments(vs) = {
+  let p = present(vs).map(float)
+  let n = p.len()
+  if n > 0 and calc.min(..p) == calc.max(..p) and calc.abs(p.first()) < float.inf { return (n: n, m2: 0.0, m3: 0.0, m4: 0.0) }
+  let m = p.sum(default: 0.0) / calc.max(n, 1)
+  let (m2, m3, m4) = (0.0, 0.0, 0.0)
+  for v in p { let d = v - m; m2 += d * d; m3 += d * d * d; m4 += d * d * d * d }
+  (n: n, m2: m2 / calc.max(n, 1), m3: m3 / calc.max(n, 1), m4: m4 / calc.max(n, 1))
+}
+
+/// Skewness, adjusted for sample size as pandas' `skew` (0 for symmetric data, positive
+/// for a long right tail); `none` for fewer than three values, 0 when they're all equal.
+#let skew(..args) = make-agg("skew", agg-args("skew", args, "col").first(), vs => {
+  let (n, m2, m3) = moments(vs)
+  if n < 3 { return none }
+  if m2 == 0 { return 0.0 }
+  if m2 != m2 or m2 == float.inf { return none } // infinities leave no defined value
+  calc.sqrt(n * (n - 1)) / (n - 2) * m3 / calc.pow(m2, 1.5)
+}, needs: numeric, gives: float)
+
+/// Excess kurtosis, adjusted for sample size as pandas' `kurt` (0 for a normal
+/// distribution, positive for heavy tails); `none` for fewer than four values, 0 when they're
+/// all equal.
+#let kurtosis(..args) = make-agg("kurtosis", agg-args("kurtosis", args, "col").first(), vs => {
+  let (n, m2, m4) = moments(vs)
+  if n < 4 { return none }
+  if m2 == 0 { return 0.0 }
+  if m2 != m2 or m2 == float.inf { return none } // infinities leave no defined value
+  let g2 = m4 / (m2 * m2) - 3
+  ((n + 1) * g2 + 6) * (n - 1) / ((n - 2) * (n - 3))
+}, needs: numeric, gives: float)
+
+// The ends of a confidence interval for the mean: mean ∓ t × se, with t from Student's t
+// distribution (n − 1 degrees of freedom).
+#let ci-end(fn, args, level, sign) = {
+  let (col,) = agg-args(fn, args, "col")
+  if type(level) not in numeric or not (level > 0 and level < 1) { fail(fn, "level must be a number between 0 and 1, e.g. 0.95") }
+  make-agg(fn, col, vs => {
+    let p = present(vs)
+    let v = variance-of(p)
+    if v == none { return none }
+    let m = p.map(float).sum() / p.len()
+    m + sign * t-quantile(1 - level, p.len() - 1) * calc.sqrt(v / p.len())
+  }, needs: numeric, gives: float)
+}
+
+/// Lower end of a confidence interval for the mean, at `level` (default 0.95), from
+/// Student's t distribution; `none` for fewer than two values.
+#let ci-low(..args, level: 0.95) = ci-end("ci-low", args, level, -1)
+
+/// Upper end of a confidence interval for the mean (see `ci-low`).
+#let ci-high(..args, level: 0.95) = ci-end("ci-high", args, level, 1)
+
+/// Compound growth rate per row from the first present value to the last (in row order,
+/// so sort first): `(last / first)^(1 / rows between them) − 1`. With one row per year,
+/// the compound annual growth rate (CAGR). `none` unless the first value is above 0 and the
+/// last at least 0.
+#let cagr(..args) = make-agg("cagr", agg-args("cagr", args, "col").first(), vs => {
+  let (i, j) = (none, none)
+  for (k, v) in vs.enumerate() { if v != none { if i == none { i = k }; j = k } }
+  if i == none or i == j { return none }
+  let (a, b) = (vs.at(i), vs.at(j))
+  if not (a > 0 and b >= 0) { return none }
+  calc.pow(float(b) / a, 1 / (j - i)) - 1
+}, needs: numeric, gives: float)
 
 /// A custom aggregation: `f` gets the group's values of `col` (including `none`).
 #let agg(..args) = {

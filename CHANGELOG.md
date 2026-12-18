@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `describe` takes `by:` for statistics per group; `corr` takes `method: "spearman"`.
 - `value-counts` takes `normalize: true` for shares; `distinct` takes `keep: "last"`.
 - Column operations `cummin`, `cummax`, `cumprod`, `row-number`, `interpolate`, `qcut`, `clip` and `ewm`.
+- Column operations `row-sum` and `row-mean` (across columns, row by row), `share`, `zscore`, `rescale` and `rebase` (an index against the first value).
+- Aggregations `se`, `iqr`, `skew`, `kurtosis`, `ci-low` and `ci-high` (a confidence interval for the mean) and `cagr` (compound growth per row).
+- `t-test` (one-sample, or two groups with Welch's or the pooled test) and `chisq-test` (independence of two columns), matching SciPy.
 - A Recipes section in the manual: JSON data, text and date formulas, categories from conditions, shares of a group, the top row of each group.
 
 ## 0.2.0 - 2026-12-14

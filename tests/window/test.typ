@@ -183,3 +183,38 @@
 #assert(catch(() => bb.mutate(bb.from-cols((g: ("a", "b", "b"), x: (1, 2, 3))), q: bb.qcut("x", 2), by: "g")).contains("in one of the groups"))
 #assert.eq(bb.col(bb.mutate(bb.from-cols((x: (1, -9223372036854775807 - 1))), p: bb.cumprod("x")), "p"), (1, -9223372036854775807 - 1))
 #assert(catch(() => bb.mutate(bb.from-cols((x: (-1, -9223372036854775807 - 1))), p: bb.cumprod("x"))).contains("too large"))
+
+// row-wise sums and means
+#let rw = bb.from-cols((a: (1, none, 3, none), b: (2, 5, none, none), c: (0.5, 1, 1, none)))
+#assert.eq(bb.col(bb.mutate(rw, s: bb.row-sum("a", "b")), "s"), (3, 5, 3, 0))
+#assert.eq(bb.col(bb.mutate(rw, s: bb.row-sum("a", "b", "c")), "s"), (3.5, 6.0, 4.0, 0))
+#assert.eq(bb.col(bb.mutate(rw, m: bb.row-mean(..("a", "b"))), "m"), (1.5, 5.0, 3.0, none))
+#assert.eq(bb.col(bb.mutate(bb.from-cols((a: (float.inf,), b: (-float.inf,))), s: bb.row-sum("a", "b")), "s"), (none,))
+#assert(catch(() => bb.row-sum()).contains("expected column names"))
+#assert(catch(() => bb.row-sum(("a", "b"))).contains("expected column names"))
+#assert(catch(() => bb.row-mean("a", "a")).contains("listed twice"))
+#assert(catch(() => bb.mutate(bb.from-cols((a: (9223372036854775807,), b: (1,))), s: bb.row-sum("a", "b"))).contains("too large"))
+#assert(catch(() => bb.mutate(bb.from-cols((a: (1,), s: ("x",))), m: bb.row-sum("a", "s"))).contains("has type str"))
+
+// share, zscore, rescale, rebase
+#let sh = bb.from-cols((g: ("a", "a", "b", "b", "b"), x: (1, 3, 2, none, 2)))
+#assert.eq(bb.col(bb.mutate(sh, s: bb.share("x")), "s"), (0.125, 0.375, 0.25, none, 0.25))
+#assert.eq(bb.col(bb.mutate(sh, s: bb.share("x"), by: "g"), "s"), (0.25, 0.75, 0.5, none, 0.5))
+#assert.eq(bb.col(bb.mutate(bb.from-cols((x: (0, 0))), s: bb.share("x")), "s"), (none, none))
+// pandas: (x - x.mean()) / x.std()
+#let zs = bb.col(bb.mutate(sh, z: bb.zscore("x")), "z")
+#for (a, b) in zs.zip((-1.224744871391589, 1.224744871391589, 0.0, none, 0.0)) { assert(if b == none { a == none } else { calc.abs(a - b) < 1e-12 }, message: repr(zs)) }
+#assert.eq(bb.col(bb.mutate(sh, z: bb.zscore("x"), by: "g"), "z"), (-0.7071067811865475, 0.7071067811865475, none, none, none))
+#assert.eq(bb.col(bb.mutate(sh, r: bb.rescale("x")), "r"), (0.0, 1.0, 0.5, none, 0.5))
+#assert.eq(bb.col(bb.mutate(sh, r: bb.rescale("x"), by: "g"), "r"), (0.0, 1.0, none, none, none))
+#assert.eq(bb.col(bb.mutate(sh, i: bb.rebase("x"), by: "g"), "i"), (100.0, 300.0, 100.0, none, 100.0))
+#assert.eq(bb.col(bb.mutate(bb.from-cols((x: (none, 4, 5))), i: bb.rebase("x", base: 1)), "i"), (none, 1.0, 1.25))
+#assert.eq(bb.col(bb.mutate(bb.from-cols((x: (0, 5))), i: bb.rebase("x")), "i"), (none, none))
+#assert(catch(() => bb.rebase("x", base: "a")).contains("base must be a number"))
+// review fixes: equal floats, column order and types in row-sum
+#assert.eq(bb.col(bb.mutate(bb.from-cols((x: (0.1, 0.1, 0.1))), z: bb.zscore("x")), "z"), (none, none, none))
+#let ro = bb.from-cols((a: (9223372036854775807,), b: (1.0,), c: (1,)))
+#assert.eq(bb.col(bb.mutate(ro, s: bb.row-sum("a", "c", "b")), "s"), bb.col(bb.mutate(ro, s: bb.row-sum("a", "b", "c")), "s"))
+#assert.eq(bb.schema(bb.mutate(bb.head(ro, 0), s: bb.row-sum("a", "b"))).s, float)
+#assert.eq(bb.schema(bb.mutate(bb.head(ro, 0), s: bb.row-sum("a", "c"))).s, int)
+#assert.eq(bb.schema(bb.mutate(bb.from-cols((a: (1, none), b: (2.5, none))), s: bb.row-sum("a", "b"))).s, float)

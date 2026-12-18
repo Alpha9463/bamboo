@@ -293,8 +293,23 @@ first), and give one value per row. With `mutate(by: …)` they restart for each
   [`clip(col, lower: none,` \ `  upper: none)`], [limits numbers to the bounds given],
   [`cut(col, edges, labels: auto)`], [puts numbers into bins between ascending edges (`float.inf` is allowed): bins include their start, and the last also its end, as in `hist`. Gives labels such as `"[0, 50)"`, or the matching one of `labels`; values outside the edges give `none`. The labels become the column's levels, so the bins sort in order],
   [`qcut(col, q, labels: auto)`], [quantile bins holding about equally many values: `qcut("x", 4)` gives quartiles 1 (lowest) to 4, as pandas' `qcut`; `q` may also be fractions, e.g. `(0, 0.9, 1)`. With `labels`, those (as levels) instead of numbers],
+  [`share(col)`], [each value's share of the column's total (of its group's, with `by:`): `0.25` for a quarter (`none` when the total is 0)],
+  [`zscore(col)`], [standard scores: (value − mean) / standard deviation (n − 1); `none` with fewer than two values or when all are equal],
+  [`rescale(col)`], [rescales numbers to run from 0 (smallest) to 1 (largest); `none` when all are equal],
+  [`rebase(col, base: 100)`], [an index against the first present value: the first is 100, one 10% higher is 110 (`none` when the first is 0)],
+  [`row-sum(..cols)`, `row-mean(..cols)`], [sum or mean across columns, row by row, skipping missing values (a sum of none is 0), e.g. `row-sum("q1", "q2", "q3", "q4")`; spread an array with `..`],
   [`period(col, unit)`], [the calendar period of a date, as text that sorts in time order: `"year"` (`"2025"`), `"quarter"` (`"2025-Q1"`), `"month"` (`"2025-03"`), `"week"` (`"2025-W09"`, ISO weeks from Monday) or `"day"` (`"2025-03-04"`, dropping a time)],
 )})
+
+#example(```
+#bb.table(bb.pipe(sales,
+  bb.mutate(month: bb.period("date", "month")),
+  bb.group-by("month", units: bb.sum("units")),
+  bb.mutate(index: bb.rebase("units"), share: bb.share("units"),
+    z: bb.zscore("units")),
+  bb.head(4),
+), format: (share: bb.percent(digits: 1)), digits: 2)
+```)
 
 #example(```
 #bb.table(bb.pipe(sales,
@@ -367,6 +382,10 @@ $infinity$ and $-infinity$) is missing:
   [`weighted-mean(col, weights)`], [mean of `col` weighted by another column, over the rows where both are present, e.g. `weighted-mean("price", "units")` for the average price per unit sold],
   [`median(col)`, `quantile(col, q)`], [type-7 quantiles, as NumPy and R compute by default (next to an infinity, that infinity, as R)],
   [`var(col)`, `sd(col)`], [sample variance and standard deviation (n − 1)],
+  [`se(col)`, `iqr(col)`], [standard error of the mean (sd / √n) and interquartile range (q3 − q1)],
+  [`skew(col)`, `kurtosis(col)`], [skewness and excess kurtosis, adjusted for sample size as pandas' `skew` and `kurt` (0 when all values are equal)],
+  [`ci-low(col, level: 0.95)`, `ci-high(…)`], [ends of a confidence interval for the mean, from Student's t distribution],
+  [`cagr(col)`], [compound growth per row from the first value to the last, in row order (sort first): with one row per year, the compound annual growth rate],
   [`min(col)`, `max(col)`], [smallest and largest value; works on text and dates too],
   [`n-unique(col)`], [number of distinct values],
   [`first(col)`, `last(col)`], [first and last present value],
@@ -512,6 +531,37 @@ $infinity$ and $-infinity$) is missing:
 #example(```
 #let r = bb.corr(bb.mutate(sales, revenue: "units * price"))
 #bb.table(r, digits: 2)
+```)
+
+#fn("t-test(t, col, by: none, mu: 0, equal-var: false, level: 0.95)")[
+  Student's t-test of a number column's mean, as a dictionary with `statistic`, `df`,
+  `p-value` (two-sided), `estimate` and a confidence interval `ci-low` and `ci-high` at
+  `level`. Results match SciPy's `ttest_1samp` and `ttest_ind`, except that `statistic` and
+  `p-value` are `none` when the values have no spread (SciPy gives infinity).
+  - Without `by`: the mean against `mu`; `estimate` is the mean. For paired values (before
+    and after), test their differences: `t-test(bb.mutate(t, d: "after - before"), "d")`.
+  - With `by`: a column with exactly two groups (rows with a missing group are left out).
+    `estimate` is the first group's mean minus the second's, in `group-by`'s order, tested
+    against a difference of `mu`, and `groups` names the two. Welch's test by default;
+    `equal-var: true` pools the variances.
+]
+#fn("chisq-test(t, row, col, correction: true)")[
+  Pearson's chi-square test of whether two columns are independent, from the counts of their
+  combinations (rows with a missing value in either are left out), as a dictionary with
+  `statistic`, `df` and `p-value`. A 2 × 2 table gets Yates' continuity correction, as in
+  SciPy and R, unless `correction: false`.
+]
+
+#example(```
+#let north-south = bb.filter(sales, `region in ("North", "South")`)
+#let r = bb.t-test(north-south, "units", by: "region")
+#r.groups.join(" − "): #calc.round(r.estimate, digits: 1) units per order,
+95% CI #calc.round(r.ci-low, digits: 1) to #calc.round(r.ci-high, digits: 1),
+$p = #calc.round(r.p-value, digits: 3)$.
+
+#let c = bb.chisq-test(sales, "region", "product")
+Region and product: $chi^2 = #calc.round(c.statistic, digits: 2)$,
+df = #c.df, $p = #calc.round(c.p-value, digits: 3)$.
 ```)
 
 #fn("ols(t, y, ..xs, intercept: true)")[
