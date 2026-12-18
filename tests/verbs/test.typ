@@ -149,7 +149,7 @@
 #assert.eq(bb.split(bb.from-cols(("rows of": (1, 1))), "rows of").len(), 1)
 // common slips get messages that say what to write instead
 #let sl = bb.from-cols((region: ("N", "S", "N"), price: (1.5, 2.0, none), qty: (2, 3, 4)))
-#assert(catch(() => bb.mutate(sl, s: bb.sum)).contains("bamboo.sum: got a row of values instead of a column name; write e.g. new: bamboo.sum(\"x\"), not new: bamboo.sum"))
+#assert(catch(() => bb.mutate(sl, s: bb.sum)).contains("bamboo.sum: got a row of values instead of a column name; call it with its column: bamboo.sum(\"x\"), not bamboo.sum"))
 #assert(catch(() => bb.mutate(sl, s: bb.cumsum)).contains("bamboo.cumsum: got a row of values"))
 #assert(catch(() => bb.mutate(sl, s: bb.count)).contains("bamboo.count: got a row of values"))
 #assert(catch(() => bb.lag(sl, "qty")).contains("bamboo.lag: takes a column name, not a frame"))
@@ -174,3 +174,4 @@
 #assert(catch(() => bb.group-by(sl, "region", n: bb.count)).contains("(call it: count(\"x\"), not count)"))
 #assert(catch(() => bb.cut(sl, "price")).contains("bamboo.cut: takes a column name, not a frame"))
 #assert(catch(() => bb.mutate(sl, x: bb.period)).contains("bamboo.period: got a row of values"))
+#assert(catch(() => bb.mutate(sl, y: bb.cut)).contains("call it with its column: bamboo.cut(\"x\", …), not bamboo.cut"))

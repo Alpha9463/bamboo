@@ -1,6 +1,6 @@
 #import "frame.typ": fail, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, key-ids, groups-of, all-missing, unify-dates, label-of, type-name, check-times, numeric, sortable, no-named, expect-unique, value-key, in-type, level-pos, fits-levels, level-positions, merge-levels
 #import "agg.typ": is-agg, expect-input, input-of, count, make-agg
-#import "formula.typ": is-formula, eval-formula
+#import "formula.typ": is-formula, eval-formula, split-code
 #import "window.typ": is-op
 
 // Result types from aggregations' and column operations' `gives`: a result column whose
@@ -178,7 +178,11 @@
     for (i, ok) in eval-formula("filter", t, pred, missing: false).enumerate() {
       if ok == true { keep.push(i) }
       else if ok != false {
-        fail("filter", "the formula must return true or false, but returned " + type-name(ok) + " for row " + str(i + 1))
+        let code = if type(pred) == dictionary { pred.code } else if type(pred) == str { pred } else { pred.text }
+        // `price = 2` assigns (and gives none) where a comparison was meant
+        let exact = split-code(code).first() // without strings and comments
+        let assigns = ok == none and not exact.contains("let") and exact.match(regex("(^|[^=!<>+*/-])=($|[^=>])")) != none
+        fail("filter", "the formula must return true or false, but returned " + type-name(ok) + " for row " + str(i + 1) + if assigns { "; to compare, write == (a single = assigns)" } else { "" })
       }
     }
   }

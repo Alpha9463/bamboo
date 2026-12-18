@@ -180,3 +180,25 @@
 #assert.eq(bb.col(bb.mutate(tq, x: "str(<foo>)"), "x"), ("foo", "foo"))
 #assert(catch(() => bb.mutate(tq, x: "qty-1")).contains("put spaces around the minus: qty - 1."))
 #assert(catch(() => bb.mutate(bb.head(tq, 0), x: "qtty")).contains("Did you mean \"qty\"?"))
+// operators and names from other languages
+#for (code, says) in (
+  ("price > 1 && qty > 3", "uses &&, which Typst doesn't have; write and"),
+  ("price > 1 || qty > 3", "write or"),
+  ("!(price > 1)", "write not"),
+  ("qty % 2 == 0", "calc.rem(a, b)"),
+  ("price ** 2 > 1", "calc.pow(a, b)"),
+  ("price ^ 2 > 1", "calc.pow(a, b)"),
+  ("price > 1 ? true : false", "if c { a } else { b }"),
+  ("price<10", "put a space after it, e.g. price < 10"),
+  ("round(price) > 1", "Typst's maths is in calc: calc.round(…)."),
+  ("price > 1 AND qty > 3", "Typst's words are lowercase: and."),
+  ("price != null", "A missing value is none."),
+  ("price != nan", "Not-a-number is float.nan."),
+  ("price- 1 > 0", "put spaces around the minus: price - …"),
+) { assert(catch(() => bb.filter(tq, code)).contains(says), message: code + ": " + catch(() => bb.filter(tq, code))) }
+#assert(catch(() => bb.filter(tq, "price = 2")).contains("returned none for row 1; to compare, write == (a single = assigns)"))
+// still fine: != , <=, a ratio, labels
+#assert.eq(bb.nrow(bb.filter(tq, "price != 1 and price <= 2 and 50% < 60%")), 1)
+#assert(catch(() => bb.mutate(tq, x: "pi * price")).contains("Typst's maths is in calc: calc.pi."))
+#assert(not catch(() => bb.filter(tq, "let y = price; if y > 1 { true }")).contains("write =="))
+#assert(not catch(() => bb.filter(tq, "if price > 1 { true } else if str(price) == \"a=b\" { false }")).contains("write =="))

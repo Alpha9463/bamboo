@@ -20,7 +20,8 @@
 // a column) turned into spaces. Content and math are too intricate to read exactly, so the
 // rest is returned as is and every word in it counts as a possible use: counting too many is
 // safe (at worst it blanks rows with a missing value), counting too few is not.
-// A scan, not a regex, because block comments nest.
+// A scan, not a regex, because block comments nest. (So the operator and name checks don't
+// see code after the first content block or math; Typst's own errors cover it.)
 #let split-code(code) = {
   let cs = code.codepoints()
   let out = ""
@@ -78,6 +79,26 @@
   (__bamboo-formula: formula-tag, code: code-of("expr", args.pos().first()), vars: args.named())
 }
 
+// Operators from other languages that Typst doesn't have, and what to write instead; Typst's
+// own error would only point into bamboo's code. (`50%` is a ratio, so `%` after a digit is
+// left alone.)
+#let foreign-operators = (
+  (regex("&&"), "&&", "and"),
+  (regex("\\|\\|"), "||", "or"),
+  (regex("![^=]|!$"), "!", "not, e.g. not x"),
+  (regex("(^|[^0-9.])%"), "%", "calc.rem(a, b) for the remainder"),
+  (regex("\\*\\*|\\^"), "** or ^", "calc.pow(a, b)"),
+  (regex("\\?"), "? :", "if c { a } else { b }"),
+)
+#let check-operators(fn, exact) = {
+  for (re, op, instead) in foreign-operators {
+    if exact.match(re) != none { fail(fn, "the formula uses " + op + ", which Typst doesn't have; write " + instead + " (a formula is Typst code)") }
+  }
+  if exact.match(regex("<[\\p{XID_Continue}-]")) != none {
+    fail(fn, "Typst reads < right before a name or number as the start of a label; put a space after it, e.g. price < 10")
+  }
+}
+
 // Fails, naming the column, when the formula uses a name that is no column, no value passed
 // to expr and nothing Typst defines; otherwise Typst's "unknown variable" error would point
 // into bamboo's code.
@@ -91,7 +112,7 @@
     let cols = t.cols.keys()
     let parts = name.split("-")
     // `w-score` or `qty-1` is one name to Typst; starting with a column, a subtraction was meant
-    let minus = parts.len() > 1 and (parts.first() in t.cols or parts.first() in vars) and parts.slice(1).all(x => x in t.cols or x in vars or x.match(regex("^[0-9]+$")) != none)
+    let minus = parts.len() > 1 and (parts.first() in t.cols or parts.first() in vars) and parts.slice(1).enumerate().all(((i, x)) => x in t.cols or x in vars or x.match(regex("^[0-9]+$")) != none or (x == "" and i == parts.len() - 2))
     let near = if minus { () } else { near-names(name, cols + vars.keys()) }
     let msg = "the formula uses " + repr(name) + ", which is not a column" + if vars.len() > 0 { " or a value passed to expr" } else { "" } + "."
     // text written without double quotes, as in SQL (`'N'`) or by mistake (`region == N`)
@@ -99,7 +120,15 @@
     if text-col != none or exact.contains("'") {
       msg += " To compare with text, quote it with double quotes" + if text-col != none and text-col.match(ident-re) != none { ", e.g. " + text-col + " == \"" + name + "\"" } else { "" } + "."
     }
-    if minus { msg += " Typst reads a name with - in it as one name; to subtract, put spaces around the minus: " + parts.join(" - ") + "." }
+    if minus { msg += " Typst reads a name with - in it as one name; to subtract, put spaces around the minus: " + parts.map(x => if x == "" { "…" } else { x }).join(" - ") + if parts.last() == "" { "" } else { "." } }
+    // names from other languages
+    let low = lower(name)
+    let tip = if name in dictionary(calc) { "Typst's maths is in calc: calc." + name + if type(dictionary(calc).at(name)) == function { "(…)" } else { "" } }
+      else if low in keywords and low != name { "Typst's words are lowercase: " + low }
+      else if low in ("null", "nil") { "A missing value is none" }
+      else if low == "nan" { "Not-a-number is float.nan" }
+      else if low in ("len", "length", "size") { "A length is a method: x.len()" }
+    if tip != none { msg += " " + tip + "." }
     if near.len() > 0 { msg += " Did you mean " + near.map(repr).join(" or ") + "?" }
     // a name with a space or a Typst word in it can only be reached from a function
     let odd = cols.filter(c => c.match(ident-re) == none or c in keywords)
@@ -109,7 +138,7 @@
       msg += " A column named " + repr(c) + " can't be used in a formula; use a function such as r => r.at(" + repr(c) + ")."
     }
     msg += if cols.len() == 0 { " The frame has no columns." } else { " The columns are " + column-list(cols) + "." }
-    if vars.len() == 0 and near.len() == 0 and part.len() == 0 and not minus and text-col == none and not exact.contains("'") { msg += " To use a value from your document, pass it with expr, e.g. expr(`x * rate`, rate: 1.2)." }
+    if vars.len() == 0 and near.len() == 0 and part.len() == 0 and not minus and tip == none and text-col == none and not exact.contains("'") { msg += " To use a value from your document, pass it with expr, e.g. expr(`x * rate`, rate: 1.2)." }
     fail(fn, msg)
   }
 }
@@ -123,6 +152,7 @@
   let (exact, rest) = split-code(code)
   // labels such as <intro> name no variable; blanked to the same length, so positions hold
   exact = exact.replace(regex("<[\p{XID_Continue}_.:-]+>"), m => " " * m.text.len())
+  check-operators(fn, exact)
   // in code, a name right after `(` or `,` and before a colon is an argument name or dictionary
   // key, not a variable (elsewhere, e.g. `show name: ...` or `(a + name: 1)`, it is a use)
   let is-key(m) = exact.slice(m.end).match(key-re) != none and exact.slice(0, m.start).match(pair-start-re) != none

@@ -30,7 +30,9 @@
     fail(fn, "takes a column name, not a frame: bamboo." + fn + "(\"x\") describes the column, and a verb such as group-by or mutate applies it to a frame")
   }
   if type(x) == dictionary and "__agg" not in x and "__bamboo-op" not in x {
-    fail(fn, "got a row of values instead of a column name; write e.g. new: bamboo." + fn + "(\"x\"), not new: bamboo." + fn)
+    // given uncalled to mutate or filter, which then call it with a row
+    let example = if fn in ("quantile", "weighted-mean", "agg", "cut", "qcut", "period", "clip") { "(\"x\", …)" } else if fn in ("row-sum", "row-mean") { "(\"x\", \"y\")" } else { "(\"x\")" }
+    fail(fn, "got a row of values instead of a column name; call it with its column: bamboo." + fn + example + ", not bamboo." + fn)
   }
 }
 
@@ -38,16 +40,19 @@
   fail(fn, "expected frame, found " + type-name(x))
 }
 
-// The number of single-character edits between two short strings (for "did you mean").
+// The number of single-character edits between two short strings (for "did you mean"),
+// counting two neighbouring characters swapped (`prcie`) as one edit.
 #let edits(a, b) = {
   let (a, b) = (a.clusters(), b.clusters())
-  let row = range(b.len() + 1)
+  let (prev, row) = (none, range(b.len() + 1))
   for (i, x) in a.enumerate() {
     let next = (i + 1,)
     for (j, y) in b.enumerate() {
-      next.push(calc.min(row.at(j + 1) + 1, next.at(j) + 1, row.at(j) + if x == y { 0 } else { 1 }))
+      let d = calc.min(row.at(j + 1) + 1, next.at(j) + 1, row.at(j) + if x == y { 0 } else { 1 })
+      if i > 0 and j > 0 and x == b.at(j - 1) and a.at(i - 1) == y { d = calc.min(d, prev.at(j - 1) + 1) }
+      next.push(d)
     }
-    row = next
+    (prev, row) = (row, next)
   }
   row.last()
 }

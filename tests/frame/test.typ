@@ -39,3 +39,4 @@
 // Times of day can't share a column with dates.
 #assert(catch(() => bb.from-cols((t: (datetime(hour: 9, minute: 0, second: 0), datetime(year: 2024, month: 1, day: 1))))).contains("mixes times of day with dates"))
 #assert.eq(catch(() => bb.from-cols((x: none))), "panicked with: bamboo.from-cols: column \"x\" must be an array, found none")
+#assert(catch(() => bb.col(bb.from-cols((price: (1,))), "prcie")).contains("did you mean \"price\"?"))
