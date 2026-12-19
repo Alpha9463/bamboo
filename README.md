@@ -62,7 +62,8 @@ What it covers:
   aggregations for standard errors, confidence intervals, skewness, kurtosis and growth rates.
 - **Output:** `table` renders a frame, with number formats (`number(thousands: ",")`,
   `percent()`), a totals row, group headings and highlighted cells; `col`, `split`, `hist`
-  and `box-stats` feed [Lilaq](https://typst.app/universe/package/lilaq) plots.
+  and `box-stats` feed [Lilaq](https://typst.app/universe/package/lilaq) plots; the manual's
+  Charts chapter shows lines, grouped and stacked bars, error bars, fitted lines and more.
 
 Every operation takes time roughly proportional to the number of rows. At 100,000 rows, loading
 takes under a second, most operations 0.2 to 0.8 seconds, and `corr` of five columns

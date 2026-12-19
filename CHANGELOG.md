@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Column operations `row-sum` and `row-mean` (across columns, row by row), `share`, `zscore`, `rescale` and `rebase` (an index against the first value).
 - Aggregations `se`, `iqr`, `skew`, `kurtosis`, `ci-low` and `ci-high` (a confidence interval for the mean) and `cagr` (compound growth per row).
 - `t-test` (one-sample, or two groups with Welch's or the pooled test) and `chisq-test` (independence of two columns), matching SciPy.
+- A Charts chapter in the manual: lines with a moving average, one line per group (rebased), bars by category, grouped and stacked bars from `pivot`, means with confidence-interval error bars, a scatter with an `ols` line, histograms and box plots, all with Lilaq.
 - A Recipes section in the manual: JSON data, text and date formulas, categories from conditions, shares of a group, the top row of each group.
 
 ### Changed

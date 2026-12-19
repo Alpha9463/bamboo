@@ -412,7 +412,7 @@ $infinity$ and $-infinity$) is missing:
 #fn("split(t, ..keys)")[
   One frame per group of the key columns, as an array of `(key, frame)` pairs in
   `group-by`'s order; the key is the group's value, or an array of values for several key
-  columns. Use it to draw one plot series per group (see Tables and plots), or to repeat a
+  columns. Use it to draw one plot series per group (see Charts), or to repeat a
   table per group with a `for` loop.
 ]
 
@@ -586,10 +586,7 @@ df = #c.df, $p = #calc.round(c.p-value, digits: 3)$.
 $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 ```)
 
-= Tables and plots
-
-The plots use #link("https://typst.app/universe/package/lilaq")[Lilaq], imported with
-`#import "@preview/lilaq:0.6.0" as lq`.
+= Tables
 
 #fn("table(t, format: (:), digits: none, max-rows: 50, totals: none, group: none,\n  highlight: (:), ..args)")[
   Renders a frame with Typst's `table()`; the header repeats on every page.
@@ -639,32 +636,144 @@ The plots use #link("https://typst.app/universe/package/lilaq")[Lilaq], imported
 )
 ```)
 
-Plot columns with `bb.col` (see Inspecting frames), passing `missing: float.nan` when they
-have gaps.
+= Charts
+
+bamboo shapes the data and a plotting package draws it. The examples here use
+#link("https://typst.app/universe/package/lilaq")[Lilaq], imported with
+`#import "@preview/lilaq:0.6.0" as lq`, and every chart follows the same pattern: get a frame
+with one row per point, then pass its columns as arrays with `bb.col` (see Inspecting
+frames). Lilaq leaves out
+`float.nan`, so give `missing: float.nan` for columns with gaps. Packages that take rows,
+such as CeTZ-Plot, get them from `bb.rows`.
+
+== Lines over time
 
 #example(```
 #let monthly = bb.pipe(sales,
-  bb.mutate(month: r => r.date.month()),
+  bb.mutate(month: "date.month()"),
   bb.group-by("month", units: bb.sum("units")),
+  bb.mutate(trend: bb.rolling(bb.mean("units"), 3)),
 )
 #lq.diagram(width: 10cm, height: 4cm, xlabel: [Month], ylabel: [Units],
-  lq.plot(..bb.col(monthly, ("month", "units")), mark: "o"),
+  legend: (position: top + left),
+  lq.plot(..bb.col(monthly, ("month", "units")), mark: "o", label: [Units]),
+  lq.plot(..bb.col(monthly, ("month", "trend"), missing: float.nan),
+    mark: none, stroke: 1.5pt, label: [3-month mean]),
 )
 ```)
 
-For one series per group, `split` the frame and plot each part:
+For one line per group, `split` the frame and plot each part. Here `rebase` makes every
+product start at 100, so the lines compare growth rather than size:
+
+#example(```
+#let by-product = bb.pipe(sales,
+  bb.mutate(quarter: "calc.ceil(date.month() / 3)"),
+  bb.group-by("product", "quarter", units: bb.sum("units")),
+  bb.mutate(index: bb.rebase("units"), by: "product"),
+)
+#lq.diagram(width: 9cm, height: 4.5cm, xlabel: [Quarter], ylabel: [Units (Q1 = 100)],
+  xaxis: (ticks: range(1, 5), subticks: none),
+  legend: (position: (100% + 0.5em, 0%)),
+  ..bb.split(by-product, "product").map(((product, f)) =>
+    lq.plot(..bb.col(f, ("quarter", "index")), mark: "o", label: product)),
+)
+```)
+
+== Bars by category
+
+Bars stand at positions 0, 1, 2, …, and the axis ticks name them. Sorting first orders the
+bars by size:
 
 #example(```
 #let by-region = bb.pipe(sales,
-  bb.mutate(month: "date.month()"),
-  bb.group-by("region", "month", units: bb.sum("units")),
+  bb.group-by("region", units: bb.sum("units")),
+  bb.sort("units", desc: true),
 )
-#lq.diagram(width: 9cm, height: 5cm, xlabel: [Month], ylabel: [Units],
-  legend: (position: (100% + 0.5em, 0%)),
-  ..bb.split(by-region, "region").map(((region, f)) =>
-    lq.plot(..bb.col(f, ("month", "units")), mark: "o", label: region)),
+#let regions = bb.col(by-region, "region")
+#lq.diagram(width: 8cm, height: 4cm, ylabel: [Units],
+  xaxis: (ticks: regions.enumerate(), subticks: none), yaxis: (exponent: 0),
+  lq.bar(range(regions.len()), bb.col(by-region, "units")),
 )
 ```)
+
+`pivot` gives one column per series. Side by side, each series moves over by its `offset`,
+so the bars of a group are centred on its tick:
+
+#example(```
+#let p = bb.pivot(sales, "region", columns: "product",
+  value: bb.sum("units"), fill: 0)
+#let regions = bb.col(p, "region")
+#let products = bb.names(p).slice(1)
+#let x = range(regions.len())
+#let w = 0.8 / products.len()
+#lq.diagram(width: 10cm, height: 4.5cm, ylabel: [Units],
+  xaxis: (ticks: regions.enumerate(), subticks: none),
+  legend: (position: (100% + 0.5em, 0%)),
+  ..products.enumerate().map(((i, product)) => lq.bar(x, bb.col(p, product),
+    offset: (i - (products.len() - 1) / 2) * w, width: w, label: product)),
+)
+```)
+
+Stacked, each series starts where the ones before it end; with `normalize: "rows"` the
+stacks show each region's mix and reach 1:
+
+#example(```
+#let p = bb.pivot(sales, "region", columns: "product",
+  value: bb.sum("units"), fill: 0, normalize: "rows")
+#let regions = bb.col(p, "region")
+#let products = bb.names(p).slice(1)
+#let x = range(regions.len())
+#let base = (0,) * regions.len()
+#let bars = ()
+#for product in products {
+  let top = base.zip(bb.col(p, product)).map(((b, v)) => b + v)
+  bars.push(lq.bar(x, top, base: base, label: product))
+  base = top
+}
+#lq.diagram(width: 10cm, height: 4.5cm, ylabel: [Share of units],
+  xaxis: (ticks: regions.enumerate(), subticks: none),
+  legend: (position: (100% + 0.5em, 0%)),
+  ..bars,
+)
+```)
+
+== Means with error bars
+
+`ci-low` and `ci-high` give a confidence interval for each group's mean; Lilaq's `yerr` takes
+the distances above and below the mean:
+
+#example(```
+#let m = bb.pipe(sales,
+  bb.group-by("region", mean: bb.mean("units"),
+    low: bb.ci-low("units"), high: bb.ci-high("units")),
+  bb.mutate(up: "high - mean", down: "mean - low"),
+)
+#let regions = bb.col(m, "region")
+#let n = regions.len()
+#lq.diagram(width: 8cm, height: 4.5cm, ylabel: [Mean units per order (95% CI)],
+  xaxis: (ticks: regions.enumerate(), subticks: none, lim: (-0.5, n - 0.5)),
+  lq.plot(range(n), bb.col(m, "mean"),
+    yerr: (p: bb.col(m, "up"), m: bb.col(m, "down")), stroke: none, mark: "o"),
+)
+```)
+
+== Scatter with a fitted line
+
+`ols` gives the line's coefficients (it leaves out rows with a missing value, as the
+scatter does here); draw the line between the smallest and largest price:
+
+#example(```
+#let fit = bb.ols(sales, "units", "price")
+#let (x, y) = bb.col(bb.drop-missing(sales, "price"), ("price", "units"))
+#let ends = (calc.min(..x), calc.max(..x))
+#lq.diagram(width: 9cm, height: 4.5cm, xlabel: [Price], ylabel: [Units],
+  lq.scatter(x, y),
+  lq.plot(ends, ends.map(v => fit.coef.intercept + fit.coef.price * v), mark: none,
+    label: [Fit: $R^2$ = #calc.round(fit.r2, digits: 2)]),
+)
+```)
+
+== Distributions
 
 #fn("hist(t, name, bins: 10)")[
   Counts a number column's values into bins, as a frame with columns `start`, `end` and
