@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.3.0 - 2026-12-19
 
 ### Added
 
@@ -20,16 +20,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Column operations `cummin`, `cummax`, `cumprod`, `row-number`, `interpolate`, `qcut`, `clip` and `ewm`.
 - Column operations `row-sum` and `row-mean` (across columns, row by row), `share`, `zscore`, `rescale` and `rebase` (an index against the first value).
 - Aggregations `se`, `iqr`, `skew`, `kurtosis`, `ci-low` and `ci-high` (a confidence interval for the mean) and `cagr` (compound growth per row).
-- `t-test` (one-sample, or two groups with Welch's or the pooled test) and `chisq-test` (independence of two columns), matching SciPy.
+- `t-test` (one-sample, or two groups with Welch's or the pooled test) and `chisq-test` (independence of two columns, with Yates' correction for 2 × 2 tables unless `correction: false`), matching SciPy.
 - A Charts chapter in the manual: lines with a moving average, one line per group (rebased), bars by category, grouped and stacked bars from `pivot`, means with confidence-interval error bars, a scatter with an `ols` line, histograms and box plots, all with Lilaq.
 - A Recipes section in the manual: JSON data, text and date formulas, categories from conditions, shares of a group, the top row of each group.
 
 ### Changed
 
+Several checks are stricter, so a few inputs that 0.2.0 accepted now fail with an explanation (for example a mistyped formula on an empty frame, `total: sum` without calling it, or `na: "NA"`), and error texts have changed.
+
 - A formula that uses a name that is no column now fails with a bamboo error naming it, suggesting a close column (`qtty` → `qty`, `region` → `Region`) and listing the columns; it also explains `w-score` (one name to Typst) and columns whose names a formula can't use. "No column named" errors suggest close names too. The check runs even on an empty frame, where a mistyped formula used to give no rows and no error.
 - Clearer errors for common slips: an aggregation or column operation given without calling it (`total: sum`) or given a frame (`sum(t, "x")`), `by:` in `group-by`, an array of names that should be spread, a format maker given uncalled (`format: (x: number)`), CSV text passed to `read-csv`, and `na: "NA"`. Errors now show the value that was wrong (a `mutate` value, a row count, a quantile), the rows where a column mixes types, which rename clashes, and close names for a `schema` typo.
 - A formula with an operator Typst doesn't have (`&&`, `||`, `!`, `%`, `**`, `^`, `? :`) or `<` right before a name (`price<10`, a label to Typst) fails with what to write instead; `round`, `AND`, `null`, `nan` and `len` get tips, and a filter that assigns (`price = 2`) is told to compare with `==`. "Did you mean" also catches two swapped letters (`prcie`).
 - `read-csv`: a row with the wrong number of fields is reported by its row number with a hint (an extra delimiter or an unclosed quote), and errors quote names and values as `"x"` rather than `` `x` ``.
+
+### Fixed
+
+- `var`, `sd` and `describe`'s sd give exactly 0 for equal values such as `(0.1, 0.1, 0.1)`, where float rounding in their mean used to leave a tiny spread.
+- `ols` p-values are more precise with very many degrees of freedom (millions of rows), where they could be off in the seventh digit.
+- The README's link to the manual (#2): the PDF is attached to each release, and the link now points there.
 
 ## 0.2.0 - 2026-12-14
 

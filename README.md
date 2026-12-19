@@ -16,7 +16,7 @@ web editor; everything else is plain Typst.
 
 <!-- no-run: the package check compiles README examples, and sales.csv is the reader's own file -->
 ```typ no-run
-#import "@preview/bamboo:0.2.0" as bb
+#import "@preview/bamboo:0.3.0" as bb
 
 #let sales = bb.read-csv(path("sales.csv"))
 
@@ -75,7 +75,7 @@ The [manual](https://github.com/Alpha9463/bamboo/releases/latest/download/manual
 
 ## Development
 
-See [CONTRIBUTING.md](https://github.com/Alpha9463/bamboo/blob/v0.2.0/CONTRIBUTING.md) for setup, the test workflow, and commit and branch rules.
+See [CONTRIBUTING.md](https://github.com/Alpha9463/bamboo/blob/v0.3.0/CONTRIBUTING.md) for setup, the test workflow, and commit and branch rules.
 
 ## License
 
