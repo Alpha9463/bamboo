@@ -655,7 +655,7 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 
 = Tables
 
-#fn("table(t, format: (:), digits: none, max-rows: 50, totals: none, group: none,\n  highlight: (:), ..args)")[
+#fn("table(t, format: (:), digits: none, max-rows: 50, totals: none, group: none,\n  highlight: (:), bars: (:), bar-width: 2.5cm, sparklines: (:), ..args)")[
   Renders a frame with Typst's `table()`; the header repeats on every page.
   - `format`: per-column functions from value to content, e.g. `(price: v => [\$#v])`. They
     also receive `none` for missing values.
@@ -673,8 +673,31 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
     which is then left out of the columns. Sort by it first.
   - `highlight`: per-column functions from a present value to a cell fill (or `none`), e.g.
     `(units: v => if v > 100 { green.lighten(70%) })`.
+  - `bars`: number columns that get a bar behind each value, as a spreadsheet's data bars,
+    scaled to the column's largest absolute value over all rows: `("units",)`, or with a
+    fill, `(units: green.lighten(60%))`. Negative values get a red bar. `bar-width` is the
+    longest bar; all bars start `bar-width` from the cell's right edge, so keep the column
+    right-aligned (as number columns are by default).
+  - `sparklines`: new columns, after the others, each a small line chart of a row's values
+    in the columns named, e.g. `(trend: ("Q1", "Q2", "Q3", "Q4"))` after a `pivot`.
   - Named arguments such as `columns`, `align` and `stroke` go to `table()`; style it further
     with `show` and `set` rules as usual.
+]
+
+#example(```
+#let quarterly = bb.pipe(sales,
+  bb.mutate(quarter: `"Q" + str(calc.ceil(date.month() / 3))`),
+  bb.pivot("region", columns: "quarter", value: bb.sum("units"), fill: 0),
+  bb.mutate(year: bb.row-sum("Q1", "Q2", "Q3", "Q4")),
+)
+#bb.table(quarterly, bars: ("year",),
+  sparklines: (trend: ("Q1", "Q2", "Q3", "Q4")))
+```)
+
+#fn("sparkline(values, width: 2cm, height: 1em, stroke: 0.8pt + rgb(\"#3a6ea5\"))")[
+  A small line chart of an array of numbers, for a table cell or running text: each line is
+  scaled to its own smallest and largest value, `none` leaves a gap, and the last value gets
+  a dot. In text, e.g. `Units #bb.sparkline(bb.col(monthly, "units")) by month`.
 ]
 
 #fn("number(digits: none, thousands: none, decimal: \".\", prefix: \"\", suffix: \"\")")[

@@ -113,3 +113,35 @@
 #assert.eq(bb.number(prefix: [*x*])(-5), [#"−"#([*x*])#"5"#""])
 #bb.table(bb.from-cols((year: (1, 1, 2), x: (1, 2, 4))), group: "year", format: (year: v => v + 1))
 #assert(repr(bb.table(bb.from-cols((x: (1, 2, 4))), digits: 2, totals: (x: bb.mean("x")))).contains("[2.33]"))
+
+// data bars and sparklines
+#let bt = bb.from-cols((region: ("N", "S", "E"), units: (10, -20, none), q1: (1, 2, 3), q2: (2.5, none, 1), q3: (4, 1, 1)))
+#let tb = bb.table(bt, bars: ("units",), sparklines: (trend: ("q1", "q2", "q3")))
+#assert.eq(tb.columns.len(), 6)
+#assert.eq(tb.children.len(), 1 + 3 * 6) // header, then 5 values and a sparkline per row
+#assert.eq(tb.align.last(), horizon)
+#assert(repr(tb.children.first()).contains("[trend]"))
+#let tb2 = bb.table(bt, bars: (units: green), group: "region", totals: (units: bb.sum("units")), sparklines: (t: ("q1", "q3")))
+#assert.eq(tb2.children.len(), 1 + 3 + 3 * 5 + 1 + 5) // header, group rows, rows, hline, totals
+#tb
+#tb2
+#bb.sparkline((3, 5, none, 4, none, 8, 9)) #bb.sparkline((2, 2)) #bb.sparkline(()) #bb.sparkline((1,), width: 1em)
+#assert(catch(() => bb.table(bt, bars: ("region",))).contains("bars need a number column, but \"region\" has type str"))
+#assert(catch(() => bb.table(bt, bars: (units: 5))).contains("must be a color"))
+#assert(catch(() => bb.table(bt, bars: ("nope",))).contains("no column named \"nope\""))
+#assert(catch(() => bb.table(bt, bars: "units")).contains("bars must name number columns"))
+#assert(catch(() => bb.table(bt, bar-width: 0pt, bars: ("units",))).contains("bar-width must be a positive length"))
+#assert(catch(() => bb.table(bt, group: "region", bars: ("region",))).contains("can't have bars"))
+#assert(catch(() => bb.table(bt, sparklines: (units: ("q1", "q2")))).contains("would clash with a column"))
+#assert(catch(() => bb.table(bt, sparklines: (t: ("q1",)))).contains("at least two columns"))
+#assert(catch(() => bb.table(bt, sparklines: (t: ("q1", "region")))).contains("needs number columns, but \"region\""))
+#assert(catch(() => bb.table(bt, sparklines: ("q1", "q2"))).contains("sparklines must be a dictionary"))
+#assert(catch(() => bb.sparkline(5)).contains("expected an array of numbers"))
+#assert(catch(() => bb.sparkline(("a",))).contains("must be numbers or none"))
+#assert(catch(() => bb.sparkline((1, 2), height: -1pt)).contains("height must be a positive length"))
+#bb.sparkline((1, float.nan, 3)) #bb.sparkline((5, none)) #bb.sparkline((1, 3, 2), stroke: 3pt + red)
+#assert(catch(() => bb.sparkline((1, 2), stroke: none)).contains("stroke must be a stroke"))
+#assert(catch(() => bb.table(bt, bars: (1,))).contains("found int"))
+#bb.table(bb.from-cols((v: (-9223372036854775807 - 1, 5))), bars: ("v",))
+#bb.table(bb.from-cols((n: ("a", "b"), v: (10, -4))), bars: ("v",), columns: (1cm, 1.5cm))
+#bb.sparkline((1, 2, 3), width: 2pt, height: 2pt) #bb.sparkline((-9223372036854775807 - 1, 9223372036854775807))

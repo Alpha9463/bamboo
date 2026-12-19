@@ -73,6 +73,69 @@
 
 #let show-value(v) = if v == none { [–] } else if type(v) == datetime { v.display() } else if type(v) == bool { if v [true] else [false] } else { [#v] }
 
+// A length above zero, such as 2cm or 1em (`.abs` alone is 0pt for 1em).
+#let positive-length(v) = type(v) == length and v.abs >= 0pt and v.em >= 0 and (v.abs > 0pt or v.em > 0)
+
+/// A small line chart of numbers, for a table cell or running text: `sparkline((3, 5, 4, 8))`.
+/// Each line is scaled to its own smallest and largest value; `none` (and infinity) leaves a
+/// gap, and the last value gets a dot. `stroke` sets the line, e.g. `1pt + green`.
+#let sparkline(values, width: 2cm, height: 1em, stroke: 0.8pt + rgb("#3a6ea5")) = {
+  if type(values) != array { fail("sparkline", "expected an array of numbers, found " + type-name(values)) }
+  for v in values { if v != none and type(v) not in numeric { fail("sparkline", "the values must be numbers or none, found " + type-name(v)) } }
+  for (name, v) in (("width", width), ("height", height)) {
+    if not positive-length(v) { fail("sparkline", name + " must be a positive length, e.g. 2cm") }
+  }
+  if stroke == none or stroke == auto or type(stroke) not in (length, color, gradient, tiling, dictionary, std.stroke) {
+    fail("sparkline", "stroke must be a stroke such as 1pt + green, found " + type-name(stroke))
+  }
+  // NaN and infinity leave gaps, like none
+  let vs = values.map(v => if v == none or v != v or calc.abs(float(v)) == float.inf { none } else { v })
+  let present = vs.filter(v => v != none)
+  let (lo, hi) = if present.len() == 0 { (0, 0) } else { (calc.min(..present), calc.max(..present)) }
+  let n = vs.len()
+  let thickness = std.stroke(stroke).thickness
+  if thickness == auto { thickness = 1pt }
+  // the dot's radius, at least the line's thickness so the line doesn't hide it; the line
+  // keeps clear of the box's edges by it
+  // (an em part of the thickness is left out; a box smaller than the dot shrinks it)
+  let r = calc.min(calc.max(1.2pt, thickness.abs), width.abs / 2, height.abs / 2)
+  let xy(i, v) = (
+    if n < 2 { width / 2 } else { r + (width - 2 * r) * i / (n - 1) },
+    // floats, so the span of the largest ints doesn't overflow
+    if hi == lo { height / 2 } else { r + (height - 2 * r) * (float(hi) - float(v)) / (float(hi) - float(lo)) },
+  )
+  let paint = std.stroke(stroke).paint
+  if paint == auto { paint = black }
+  let dot(i, v) = { let (x, y) = xy(i, v); place(dx: x - r, dy: y - r, circle(radius: r, fill: paint, stroke: none)) }
+  box(width: width, height: height, {
+    let segs = ()
+    for (i, v) in vs.enumerate() {
+      if v == none { continue }
+      let alone = vs.at(i - 1, default: none) == none and vs.at(i + 1, default: none) == none
+      if i == 0 { alone = vs.at(1, default: none) == none }
+      if alone and vs.slice(i + 1).any(w => w != none) { dot(i, v) } // gaps on both sides (the last value gets its dot below)
+      segs.push(if i > 0 and vs.at(i - 1) != none { curve.line(xy(i, v)) } else { curve.move(xy(i, v)) })
+    }
+    place(curve(stroke: stroke, ..segs))
+    let last = vs.enumerate().filter(((_, v)) => v != none)
+    if last.len() > 0 { dot(..last.last()) }
+  })
+}
+
+// A value with a bar behind it, `frac` of `width` long. Every bar of a column starts `width`
+// left of the box's right edge, so bars share a start and a scale; a value wider than `width`
+// widens its box to the left. (A share of the cell would stretch an auto-sized column.)
+#let bar-cell(body, frac, fill, width) = layout(size => {
+  // no wider than a fixed-width column (every cell of a column has the same width, so the
+  // bars still share a scale); in an auto-sized column `size` is the whole page width
+  let width = calc.min(width.to-absolute(), size.width)
+  let w = calc.max(width, measure(body).width)
+  box(width: w, {
+    place(left + horizon, dx: w - width, box(width: frac * width, height: 0.8em, fill: fill))
+    align(right, body)
+  })
+})
+
 /// Renders a frame with Typst's `table()`. Its header repeats on every page.
 ///
 /// - format: per-column functions from value to content, e.g. `(price: v => [\$#v])`;
@@ -88,9 +151,15 @@
 ///   by it first); the column itself is left out.
 /// - highlight: per-column functions from a present value to a cell fill or `none`, e.g.
 ///   `(profit: v => if v < 0 { red.lighten(70%) })`.
+/// - bars: number columns to draw a bar behind each value in, scaled to the column's largest
+///   absolute value: `("units",)`, or with a fill, `(units: green.lighten(60%))`. Negative
+///   values get a red bar. `bar-width` is the longest bar (default 2.5cm); bars start
+///   `bar-width` from the cell's right edge, so keep such a column right-aligned.
+/// - sparklines: new columns, shown last, each a small line chart of a row's values in the
+///   columns named, e.g. `(trend: ("Q1", "Q2", "Q3", "Q4"))` after a `pivot`.
 /// - ..args: passed to `table()` (e.g. `columns`, `align`, `stroke`). By default number
 ///   columns are right-aligned and others left-aligned.
-#let table(t, format: (:), digits: none, max-rows: 50, totals: none, group: none, highlight: (:), ..args) = {
+#let table(t, format: (:), digits: none, max-rows: 50, totals: none, group: none, highlight: (:), bars: (:), bar-width: 2.5cm, sparklines: (:), ..args) = {
   expect-frame("table", t)
   if args.pos().len() > 0 { fail("table", "extra cells can't be added; use named table() arguments only") }
   if type(format) != dictionary { fail("table", "format must be a dictionary of column name to function") }
@@ -116,6 +185,35 @@
 
   let names = t.cols.keys().filter(n => n != group)
   if names.len() == 0 { fail("table", "the frame has no columns") }
+
+  if type(bars) == array {
+    for n in bars { if type(n) != str { fail("table", "bars must name number columns, e.g. bars: (\"units\",), found " + type-name(n)) } }
+    bars = bars.map(n => (n, auto)).to-dict()
+  }
+  if type(bars) != dictionary { fail("table", "bars must name number columns, e.g. bars: (\"units\",) or bars: (units: green.lighten(60%))") }
+  expect-columns("table", t, bars.keys())
+  if not positive-length(bar-width) { fail("table", "bar-width must be a positive length, e.g. 3cm") }
+  // each bar column's fill and the largest absolute value it is scaled to
+  let bar-of = (:)
+  for (name, fill) in bars {
+    if name == group { fail("table", "the group column isn't shown, so it can't have bars") }
+    if t.schema.at(name) not in numeric and t.cols.at(name).any(v => v != none) { fail("table", "bars need a number column, but " + repr(name) + " has type " + repr(t.schema.at(name))) }
+    if fill != auto and type(fill) not in (color, gradient, tiling) { fail("table", "the bar fill for " + repr(name) + " must be a color such as green.lighten(60%), or auto") }
+    let top = 0
+    // floats, so the smallest int's absolute value doesn't overflow
+    for v in t.cols.at(name) { if v != none { let a = calc.abs(float(v)); if a != float.inf and a > top { top = a } } }
+    // see-through fills keep the value readable on light and dark pages
+    bar-of.insert(name, (fill: if fill == auto { rgb("#3a6ea5").transparentize(60%) } else { fill }, top: top))
+  }
+  if type(sparklines) != dictionary { fail("table", "sparklines must be a dictionary of new column to the columns it draws, e.g. (trend: (\"Q1\", \"Q2\", \"Q3\"))") }
+  for (name, cols) in sparklines {
+    if name in names or name == group { fail("table", "the sparkline column " + repr(name) + " would clash with a column; give it another name") }
+    if type(cols) != array or cols.len() < 2 { fail("table", "sparkline " + repr(name) + " needs an array of at least two columns, e.g. (\"Q1\", \"Q2\", \"Q3\")") }
+    expect-columns("table", t, cols)
+    for c in cols { if t.schema.at(c) not in numeric and t.cols.at(c).any(v => v != none) { fail("table", "sparkline " + repr(name) + " needs number columns, but " + repr(c) + " has type " + repr(t.schema.at(c))) } }
+  }
+  let spark-names = sparklines.keys()
+  let width = names.len() + spark-names.len()
   let shown = if max-rows == none { t.n } else { calc.min(max-rows, t.n) }
   let float-value(v) = if v == none { show-value(v) } else { [#fixed(v, digits)] }
   let fmt-of(n) = format.at(n, default: if digits != none and t.schema.at(n) == float { float-value } else { show-value })
@@ -143,7 +241,7 @@
       }
       else if n == names.first() { label } else { [] }
     })
-    (std.table.hline(),) + cells.map(c => std.table.cell(strong(c)))
+    (std.table.hline(),) + cells.map(c => std.table.cell(strong(c))) + spark-names.map(_ => [])
   }
 
   // a loop over zipped columns, not a per-row closure capturing the frame (which would hash
@@ -152,9 +250,11 @@
   let gvals = if group == none { none } else { t.cols.at(group) }
   let gfmt = if group == none { none } else { fmt-of(group) }
   let prev = none
+  // each sparkline's values per row, zipped once (not looked up per row through a closure)
+  let spark-rows = spark-names.map(k => array.zip(..sparklines.at(k).map(c => t.cols.at(c).slice(0, shown))))
   for (i, vals) in array.zip(..names.map(n => t.cols.at(n).slice(0, shown))).enumerate() {
     if group != none and (i == 0 or gvals.at(i) != prev) {
-      body.push(std.table.cell(colspan: names.len(), strong[#gfmt(gvals.at(i))]))
+      body.push(std.table.cell(colspan: width, strong[#gfmt(gvals.at(i))]))
       prev = gvals.at(i)
     }
     for (((v, f), h), n) in vals.zip(fmts).zip(fills).zip(names) {
@@ -162,13 +262,18 @@
       if type(fill) not in (type(none), color, gradient, tiling) {
         fail("table", "highlight for " + repr(n) + " must return a fill such as red.lighten(70%) or none, found " + type-name(fill))
       }
-      body.push(if fill == none { [#f(v)] } else { std.table.cell(fill: fill)[#f(v)] })
+      let b = bar-of.at(n, default: none)
+      let shown-v = if b != none and v != none and calc.abs(float(v)) != float.inf {
+        bar-cell([#f(v)], if b.top == 0 { 0 } else { calc.abs(float(v)) / b.top }, if v < 0 { red.transparentize(55%) } else { b.fill }, bar-width)
+      } else { [#f(v)] }
+      body.push(if fill == none { shown-v } else { std.table.cell(fill: fill, shown-v) })
     }
+    for rows in spark-rows { body.push(sparkline(rows.at(i))) }
   }
-  let more = if shown < t.n { (std.table.cell(colspan: names.len())[… #(t.n - shown) more rows],) } else { () }
+  let more = if shown < t.n { (std.table.cell(colspan: width)[… #(t.n - shown) more rows],) } else { () }
   std.table(
-    ..((columns: names.len(), align: names.map(n => if t.schema.at(n) in numeric { right } else { left })) + args.named()),
-    std.table.header(..names.map(n => [#n])),
+    ..((columns: width, align: names.map(n => if t.schema.at(n) in numeric { right } else { left }) + spark-names.map(_ => horizon)) + args.named()),
+    std.table.header(..(names + spark-names).map(n => [#n])),
     ..body,
     ..more,
     ..total-row,
