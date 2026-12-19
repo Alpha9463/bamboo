@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.3.0 - 2026-12-19
 
 ### Added
 
@@ -15,11 +15,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - More spreadsheet-style `table` options: colour scales (`scale`, sequential, diverging or any gradient, per column or over several with `scale-range`), icons (`icons`, arrows by sign or traffic-light dots by thirds), spanning column headers (`header-groups`), group subtotals (`subtotals`), merged repeated values (`merge`), whole-row fills (`row-fill`) and banding (`striped`), and top and bottom n values (`top`, `bottom`).
 - `number` and `percent` write negative numbers in accounting brackets with `negative: "parens"`, and colour them with `negative-fill`.
 - `anova` (one-way analysis of variance) and `corr-test` (whether two columns are correlated, Pearson's with a confidence interval, or Spearman's), matching SciPy.
-
-## 0.3.0 - 2026-12-19
-
-### Added
-
 - `split` divides a frame into one frame per group, as `(key, frame)` pairs, e.g. for one plot series per group.
 - `period` gives a date's year, quarter, month, ISO week or day as text that sorts in time order, to group by.
 - `each` applies one aggregation or column operation to several columns, e.g. `group-by(t, "region", ..each(("a", "b"), mean))`.
