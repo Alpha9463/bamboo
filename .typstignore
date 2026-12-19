@@ -18,6 +18,5 @@ CONTRIBUTING.md
 out
 Justfile
 rust-toolchain.toml
-# PDF manuals should be included so that they can be linked, but not their sources
+# the manual is a release asset (linked from the README), not part of the package
 docs/*
-!docs/*.pdf

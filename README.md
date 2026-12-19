@@ -70,7 +70,7 @@ about 1.5 seconds.
 
 ## Documentation
 
-The [manual](docs/manual.pdf) documents every function with examples (on GitHub, download it from the [latest release](https://github.com/Alpha9463/bamboo/releases/latest/download/manual.pdf)). See the [changelog](CHANGELOG.md) for what changed in each version.
+The [manual](https://github.com/Alpha9463/bamboo/releases/latest/download/manual.pdf) (PDF) documents every function with examples. See the [changelog](CHANGELOG.md) for what changed in each version.
 
 ## Development
 
