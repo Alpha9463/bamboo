@@ -676,8 +676,8 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
   - `bars`: number columns that get a bar behind each value, as a spreadsheet's data bars,
     scaled to the column's largest absolute value over all rows: `("units",)`, or with a
     fill, `(units: green.lighten(60%))`. Negative values get a red bar. `bar-width` is the
-    longest bar; all bars start `bar-width` from the cell's right edge, so keep the column
-    right-aligned (as number columns are by default).
+    longest bar. Bars line up whatever the column's alignment (`align: left` or `center`
+    work too); a value wider than `bar-width` runs past its bar.
   - `sparklines`: new columns, after the others, each a small line chart of a row's values
     in the columns named, e.g. `(trend: ("Q1", "Q2", "Q3", "Q4"))` after a `pivot`.
   - Named arguments such as `columns`, `align` and `stroke` go to `table()`; style it further
@@ -696,8 +696,8 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 
 #fn("sparkline(values, width: 2cm, height: 1em, stroke: 0.8pt + rgb(\"#3a6ea5\"))")[
   A small line chart of an array of numbers, for a table cell or running text: each line is
-  scaled to its own smallest and largest value, `none` leaves a gap, and the last value gets
-  a dot. In text, e.g. `Units #bb.sparkline(bb.col(monthly, "units")) by month`.
+  scaled to its own smallest and largest value, `none` leaves a gap, and the last value (and
+  any value with gaps on both sides) gets a dot. In text, e.g. `Units #bb.sparkline(bb.col(monthly, "units")) by month`.
 ]
 
 #fn("number(digits: none, thousands: none, decimal: \".\", prefix: \"\", suffix: \"\")")[

@@ -145,3 +145,10 @@
 #bb.table(bb.from-cols((v: (-9223372036854775807 - 1, 5))), bars: ("v",))
 #bb.table(bb.from-cols((n: ("a", "b"), v: (10, -4))), bars: ("v",), columns: (1cm, 1.5cm))
 #bb.sparkline((1, 2, 3), width: 2pt, height: 2pt) #bb.sparkline((-9223372036854775807 - 1, 9223372036854775807))
+#bb.table(bt, bars: ("units", "q1"), align: (left, center, right, left, left, left), sparklines: (t: ("q1", "q3")))
+#bb.sparkline((1, 5, 2, 8), stroke: 0.3em + red) #bb.sparkline((1, 5, 2), width: 3em, height: 1.5em)
+#[
+  #set text(lang: "ar")
+  #bb.table(bb.from-cols((v: (10, 50, -75))), bars: ("v",), bar-width: 2cm, columns: (8cm,), format: (v: x => if x == 50 [50 is a rather wide label] else [#x]), align: start)
+]
+#bb.table(bb.from-cols((v: (10, 50))), bars: ("v",), columns: (1.5cm,), align: right, format: (v: x => if x == 50 [a rather wide label for fifty] else [#x]))

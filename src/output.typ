@@ -78,7 +78,8 @@
 
 /// A small line chart of numbers, for a table cell or running text: `sparkline((3, 5, 4, 8))`.
 /// Each line is scaled to its own smallest and largest value; `none` (and infinity) leaves a
-/// gap, and the last value gets a dot. `stroke` sets the line, e.g. `1pt + green`.
+/// gap, and the last value (and any value with gaps on both sides) gets a dot. `stroke` sets
+/// the line, e.g. `1pt + green`.
 #let sparkline(values, width: 2cm, height: 1em, stroke: 0.8pt + rgb("#3a6ea5")) = {
   if type(values) != array { fail("sparkline", "expected an array of numbers, found " + type-name(values)) }
   for v in values { if v != none and type(v) not in numeric { fail("sparkline", "the values must be numbers or none, found " + type-name(v)) } }
@@ -95,44 +96,64 @@
   let n = vs.len()
   let thickness = std.stroke(stroke).thickness
   if thickness == auto { thickness = 1pt }
-  // the dot's radius, at least the line's thickness so the line doesn't hide it; the line
-  // keeps clear of the box's edges by it
-  // (an em part of the thickness is left out; a box smaller than the dot shrinks it)
-  let r = calc.min(calc.max(1.2pt, thickness.abs), width.abs / 2, height.abs / 2)
-  let xy(i, v) = (
-    if n < 2 { width / 2 } else { r + (width - 2 * r) * i / (n - 1) },
+  // each value's point as a share of the box (none for gaps), and which get a dot: worked
+  // out before `context`, so only the lengths are resolved at layout (em is known only there)
+  let pts = ()
+  let dots = ()
+  let last = none
+  for (i, v) in vs.enumerate() {
+    if v == none { pts.push(none); continue }
     // floats, so the span of the largest ints doesn't overflow
-    if hi == lo { height / 2 } else { r + (height - 2 * r) * (float(hi) - float(v)) / (float(hi) - float(lo)) },
-  )
+    pts.push((
+      if n < 2 { 0.5 } else { i / (n - 1) },
+      if hi == lo { 0.5 } else { (float(hi) - float(v)) / (float(hi) - float(lo)) },
+    ))
+    // gaps on both sides (the last value gets its dot below)
+    if vs.at(i - 1, default: none) == none or i == 0 {
+      if vs.at(i + 1, default: none) == none and vs.slice(i + 1).any(w => w != none) { dots.push(i) }
+    }
+    last = i
+  }
+  if last != none { dots.push(last) }
   let paint = std.stroke(stroke).paint
   if paint == auto { paint = black }
-  let dot(i, v) = { let (x, y) = xy(i, v); place(dx: x - r, dy: y - r, circle(radius: r, fill: paint, stroke: none)) }
-  box(width: width, height: height, {
-    let segs = ()
-    for (i, v) in vs.enumerate() {
-      if v == none { continue }
-      let alone = vs.at(i - 1, default: none) == none and vs.at(i + 1, default: none) == none
-      if i == 0 { alone = vs.at(1, default: none) == none }
-      if alone and vs.slice(i + 1).any(w => w != none) { dot(i, v) } // gaps on both sides (the last value gets its dot below)
-      segs.push(if i > 0 and vs.at(i - 1) != none { curve.line(xy(i, v)) } else { curve.move(xy(i, v)) })
-    }
-    place(curve(stroke: stroke, ..segs))
-    let last = vs.enumerate().filter(((_, v)) => v != none)
-    if last.len() > 0 { dot(..last.last()) }
-  })
+  context {
+    let (width, height) = (width.to-absolute(), height.to-absolute())
+    // the dot's radius, at least the line's thickness so the line doesn't hide it; the line
+    // keeps clear of the box's edges by it (a box smaller than the dot shrinks it)
+    let r = calc.min(calc.max(1.2pt, thickness.to-absolute()), width / 2, height / 2)
+    let xy(f) = (r + (width - 2 * r) * f.at(0), r + (height - 2 * r) * f.at(1))
+    box(width: width, height: height, {
+      let segs = ()
+      for (i, f) in pts.enumerate() {
+        if f == none { continue }
+        segs.push(if i > 0 and pts.at(i - 1) != none { curve.line(xy(f)) } else { curve.move(xy(f)) })
+      }
+      place(curve(stroke: stroke, ..segs))
+      for i in dots {
+        let (x, y) = xy(pts.at(i))
+        place(dx: x - r, dy: y - r, circle(radius: r, fill: paint, stroke: none))
+      }
+    })
+  }
 }
 
-// A value with a bar behind it, `frac` of `width` long. Every bar of a column starts `width`
-// left of the box's right edge, so bars share a start and a scale; a value wider than `width`
-// widens its box to the left. (A share of the cell would stretch an auto-sized column.)
+// A value with a bar behind it, `frac` of `width` long. The value's box is `width` wide, or
+// the value's width if wider, and sits where the cell's alignment puts it; the bar starts
+// where a `width`-wide box would, so every bar of a column shares a start and a scale. (A
+// share of the cell would stretch an auto-sized column.)
 #let bar-cell(body, frac, fill, width) = layout(size => {
   // no wider than a fixed-width column (every cell of a column has the same width, so the
   // bars still share a scale); in an auto-sized column `size` is the whole page width
   let width = calc.min(width.to-absolute(), size.width)
-  let w = calc.max(width, measure(body).width)
+  // a value wider than the cell wraps inside it
+  let w = calc.min(size.width, calc.max(width, measure(body).width))
+  // a `width`-wide slot placed as the cell aligns its content (place resolves start and end
+  // by the text's direction, also when only `lang` sets it), with the bar at its left
+  let x = align.alignment.x
   box(width: w, {
-    place(left + horizon, dx: w - width, box(width: frac * width, height: 0.8em, fill: fill))
-    align(right, body)
+    place(horizon + if x == none { start } else { x }, box(width: width, align(left, box(width: frac * width, height: 0.8em, fill: fill))))
+    body
   })
 })
 
@@ -153,8 +174,8 @@
 ///   `(profit: v => if v < 0 { red.lighten(70%) })`.
 /// - bars: number columns to draw a bar behind each value in, scaled to the column's largest
 ///   absolute value: `("units",)`, or with a fill, `(units: green.lighten(60%))`. Negative
-///   values get a red bar. `bar-width` is the longest bar (default 2.5cm); bars start
-///   `bar-width` from the cell's right edge, so keep such a column right-aligned.
+///   values get a red bar. `bar-width` is the longest bar (default 2.5cm); bars follow the
+///   column's alignment, so they line up when it is left, centred or right.
 /// - sparklines: new columns, shown last, each a small line chart of a row's values in the
 ///   columns named, e.g. `(trend: ("Q1", "Q2", "Q3", "Q4"))` after a `pivot`.
 /// - ..args: passed to `table()` (e.g. `columns`, `align`, `stroke`). By default number
