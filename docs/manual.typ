@@ -345,6 +345,14 @@ first), and give one value per row. With `mutate(by: …)` they restart for each
   new values must keep the column one type (integers and floats may mix). To carry values
   forward instead, use `fill-forward` (see above).
 ]
+#fn("separate(t, col, into: (..), sep: \",\", extra: \"error\", convert: false)")[
+  Splits a text column into several, in its place: `into` names the new columns (`none`
+  drops a piece) and `sep` is the separator, as text or a `regex(...)`. Values with fewer
+  pieces get `none` for the rest. Values with more fail, unless `extra: "drop"` drops the
+  extra pieces or `extra: "merge"` keeps them, separators included, in the last column.
+  With `convert: true`, a new column whose pieces are all numbers, `true`/`false` or dates
+  gets that type, as `read-csv` reads them; empty pieces then become `none`.
+]
 #fn("value-counts(t, ..names, normalize: false)")[
   Counts the rows of each distinct combination of the named columns (all columns by
   default), most common first, in a column named `count`; with `normalize: true`, their shares
@@ -354,6 +362,17 @@ first), and give one value per row. With `mutate(by: …)` they restart for each
   Keeps the first row (or with `keep: "last"`, the last) of each distinct combination of the
   named columns (all columns by default), in their original order. All columns are kept.
 ]
+
+#example(```
+#let people = bb.from-cols((
+  name: ("Okafor, Ada", "Lindqvist, Bo", "Moreau, Claire"),
+  joined: ("2023-Q4", "2024-Q2", "2025-Q1"),
+))
+#bb.table(bb.pipe(people,
+  bb.separate("name", into: ("last", "first"), sep: ", "),
+  bb.separate("joined", into: ("year", "quarter"), sep: "-Q", convert: true),
+))
+```)
 
 #example(```
 #bb.table(bb.value-counts(sales, "product"))
@@ -474,6 +493,29 @@ $infinity$ and $-infinity$) is missing:
 #bb.table(bb.unpivot(wide, "q1", "q2", names-to: "quarter", values-to: "units"))
 ```)
 
+#fn("complete(t, ..cols, fill: (:))")[
+  Adds the missing combinations of the named columns' values, as tidyr's `complete`, so
+  every group has a row for every month (say) and lines and bars line up. A column's values
+  are its distinct present values (sorted), its levels if it has them, or an array given by
+  name, e.g. `month: range(1, 13)` for months no row has. Combinations that have rows keep
+  them; added rows get `fill` (e.g. `fill: (units: 0)`) and `none` elsewhere. Rows come in
+  combination order, the first column varying slowest, then any rows whose values aren't
+  among the combinations, such as those with a missing key. `fill` only sets added rows; for
+  missing values that were already there, use `fill-missing`. Given values and `fill` must
+  have the column's type, though integers and floats may mix (the column becomes float). A
+  column named `fill` can't be given values by name; rename it first. At most a million
+  combinations are made.
+]
+
+#example(```
+#let tea = bb.pipe(sales,
+  bb.filter(`product == "Tea" and region in ("North", "South")`),
+  bb.mutate(quarter: "calc.ceil(date.month() / 3)"),
+  bb.group-by("region", "quarter", units: bb.sum("units")),
+)
+#bb.table(bb.complete(tea, "region", quarter: range(1, 5), fill: (units: 0)))
+```)
+
 #fn("concat(..frames)")[
   Stacks frames that have the same columns (in any order; the first frame's order is kept),
   e.g. one frame per month; `concat(..parts)` stacks an array of frames, and one frame comes
@@ -551,6 +593,21 @@ $infinity$ and $-infinity$) is missing:
   `statistic`, `df` and `p-value`. A 2 × 2 table gets Yates' continuity correction, as in
   SciPy and R, unless `correction: false`.
 ]
+#fn("anova(t, col, by: none)")[
+  One-way analysis of variance: whether a number column's mean differs between the groups
+  of `by`, for more than the two groups a t-test compares. Returns a dictionary with
+  `statistic` (F), `df-between`, `df-within`, `p-value` and `groups`, matching SciPy's
+  `f_oneway` and R's `aov`. Rows with a missing group or value are left out; it needs two
+  groups and more values than groups. When no group has any spread, `statistic` is infinite
+  and `p-value` 0 if the means differ, and both are `none` if they don't.
+]
+#fn("corr-test(t, x, y, method: \"pearson\", level: 0.95)")[
+  Whether two number columns are correlated, over the rows where both are present: a
+  dictionary with `estimate` (the correlation), `statistic` (t), `df` (n − 2), `p-value`
+  (two-sided) and `n`, matching SciPy's `pearsonr` and `spearmanr`. Pearson's also gets a
+  confidence interval `ci-low`, `ci-high` at `level` (Fisher's z, from four rows).
+  `estimate`, `statistic` and `p-value` are `none` when a column doesn't vary.
+]
 
 #example(```
 #let north-south = bb.filter(sales, `region in ("North", "South")`)
@@ -562,6 +619,16 @@ $p = #calc.round(r.p-value, digits: 3)$.
 #let c = bb.chisq-test(sales, "region", "product")
 Region and product: $chi^2 = #calc.round(c.statistic, digits: 2)$,
 df = #c.df, $p = #calc.round(c.p-value, digits: 3)$.
+
+#let a = bb.anova(sales, "units", by: "region")
+#let f = calc.round(a.statistic, digits: 2)
+Units by region: $F(#a.df-between, #a.df-within) = #f$,
+$p = #calc.round(a.p-value, digits: 4)$.
+
+#let k = bb.corr-test(sales, "price", "units")
+Price and units: $r = #calc.round(k.estimate, digits: 2)$ (95% CI
+#calc.round(k.ci-low, digits: 2) to #calc.round(k.ci-high, digits: 2)),
+$p = #calc.round(k.p-value, digits: 3)$, n = #k.n.
 ```)
 
 #fn("ols(t, y, ..xs, intercept: true)")[
@@ -644,7 +711,8 @@ bamboo shapes the data and a plotting package draws it. The examples here use
 with one row per point, then pass its columns as arrays with `bb.col` (see Inspecting
 frames). Lilaq leaves out
 `float.nan`, so give `missing: float.nan` for columns with gaps. Packages that take rows,
-such as CeTZ-Plot, get them from `bb.rows`.
+such as CeTZ-Plot, get them from `bb.rows`. When a group has no row for some x value, its line skips it
+and bars shift; `complete` adds the missing rows first (see Reshaping and joining).
 
 == Lines over time
 

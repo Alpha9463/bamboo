@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- `complete` adds the missing combinations of columns' values, as tidyr's `complete`, e.g. a row for every region and month with `fill: (units: 0)`, so lines and grouped bars line up; values can be given, e.g. `month: range(1, 13)`.
+- `separate` splits a text column into several by a separator or regex, e.g. "Smith, John" into `last` and `first`, with `extra` for surplus pieces and `convert` to read numbers.
+- `anova` (one-way analysis of variance) and `corr-test` (whether two columns are correlated, Pearson's with a confidence interval, or Spearman's), matching SciPy.
+
 ## 0.3.0 - 2026-12-19
 
 ### Added

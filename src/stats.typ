@@ -1,6 +1,6 @@
 #import "frame.typ": fail, expect-frame, expect-columns, make, build, key-of, key-ids, all-missing, label-of, numeric, sortable, no-named, expect-unique, take
 #import "agg.typ": present, quantile-sorted, variance-of
-#import "dist.typ": t-p-value, t-quantile, chisq-p-value
+#import "dist.typ": t-p-value, t-quantile, chisq-p-value, f-p-value, z-quantile
 #import "verbs.typ": verb, split, concat
 
 #let expect-numeric(fn, t, names) = for n in names {
@@ -115,7 +115,7 @@
 
 // Pearson correlation of two float arrays (none for missing), over the rows where
 // both are present; two passes over centred values, so large offsets don't lose precision.
-#let pearson(x, y) = {
+#let pearson(x, y, fn: "corr") = {
   let (a, b) = ((), ())
   for (u, v) in x.zip(y) { if u != none and v != none { a.push(u); b.push(v) } }
   if a.len() < 2 { return none }
@@ -127,7 +127,7 @@
     let (du, dv) = (u - ma, v - mb)
     saa += du * du; sbb += dv * dv; sab += du * dv
   }
-  if saa == float.inf or sbb == float.inf { fail("corr", "values are too large to correlate (their squares overflow)") }
+  if saa == float.inf or sbb == float.inf { fail(fn, "values are too large to correlate (their squares overflow)") }
   if saa <= 0 or sbb <= 0 { return none }
   calc.max(-1.0, calc.min(1.0, sab / (if saa * sbb < float.inf { calc.sqrt(saa * sbb) } else { calc.sqrt(saa) * calc.sqrt(sbb) })))
 }
@@ -271,6 +271,83 @@
     ci-high: center + half,
   )
   if groups != none { out.insert("groups", groups) }
+  out
+}
+
+/// One-way analysis of variance: whether a number column's mean differs between the groups
+/// of `by` (rows with a missing group or value are left out), as a dictionary with
+/// `statistic` (F), `df-between`, `df-within`, `p-value` and `groups`, as SciPy's `f_oneway`
+/// and R's `aov`. Needs at least two groups and more values than groups. When no group has
+/// any spread, `statistic` is infinite and `p-value` 0 if the means differ, else both `none`.
+#let anova(t, col, by: none) = {
+  expect-frame("anova", t)
+  expect-columns("anova", t, (col,))
+  expect-numeric("anova", t, (col,))
+  if type(by) != str { fail("anova", "by must name the column whose groups are compared, e.g. by: \"region\"") }
+  expect-columns("anova", t, (by,))
+  let groups = ()
+  for (k, f) in split(t, by) {
+    if k == none { continue }
+    let p = present(floats("anova", col, f.cols.at(col)))
+    if p.len() > 0 { groups.push((k, p)) }
+  }
+  let n = groups.map(((_, p)) => p.len()).sum(default: 0)
+  let kn = groups.len()
+  if kn < 2 { fail("anova", "needs at least two groups with values in " + repr(col) + ", but " + repr(by) + " has " + str(kn)) }
+  if n <= kn { fail("anova", "needs more values than groups (" + str(n) + " values in " + str(kn) + " groups)") }
+  let grand = groups.map(((_, p)) => p.sum()).sum() / n
+  let (between, within) = (0.0, 0.0)
+  for (_, p) in groups {
+    let m = p.sum() / p.len()
+    between += p.len() * (m - grand) * (m - grand)
+    // equal values have no spread, even when rounding in their mean says otherwise
+    if calc.min(..p) != calc.max(..p) { for v in p { within += (v - m) * (v - m) } }
+  }
+  if between == float.inf or within == float.inf or between != between { fail("anova", "values are too large to compare (their squares overflow)") }
+  let (d1, d2) = (kn - 1, n - kn)
+  // no spread within groups: infinitely clear if the means differ (as SciPy), else no answer
+  let stat = if within > 0 { (between / d1) / (within / d2) } else if between > 0 { float.inf } else { none }
+  (
+    statistic: stat,
+    df-between: d1,
+    df-within: d2,
+    p-value: if stat == none { none } else { f-p-value(stat, d1, d2) },
+    groups: groups.map(((k, _)) => k),
+  )
+}
+
+/// Whether two number columns are correlated, over the rows where both are present, as a
+/// dictionary with `estimate` (the correlation), `statistic` (t), `df` (n − 2), `p-value`
+/// (two-sided) and `n`, as SciPy's `pearsonr` and `spearmanr`. For Pearson's correlation it
+/// also gives a confidence interval `ci-low`, `ci-high` at `level` (Fisher's z; needs four
+/// rows); `method: "spearman"` correlates ranks. `estimate`, `statistic` and `p-value` are
+/// `none` when either column is constant.
+#let corr-test(t, x, y, method: "pearson", level: 0.95) = {
+  expect-frame("corr-test", t)
+  expect-columns("corr-test", t, (x, y))
+  expect-numeric("corr-test", t, (x, y))
+  if method not in ("pearson", "spearman") { fail("corr-test", "method must be \"pearson\" or \"spearman\", found " + repr(method)) }
+  if type(level) not in numeric or not (level > 0 and level < 1) { fail("corr-test", "level must be a number between 0 and 1, e.g. 0.95") }
+  let (a, b) = ((), ())
+  for (u, v) in floats("corr-test", x, t.cols.at(x)).zip(floats("corr-test", y, t.cols.at(y))) {
+    if u != none and v != none { a.push(u); b.push(v) }
+  }
+  let n = a.len()
+  if n < 3 { fail("corr-test", "needs at least three rows where " + repr(x) + " and " + repr(y) + " are both present, found " + str(n)) }
+  let r = if method == "pearson" { pearson(a, b, fn: "corr-test") } else { pearson(average-ranks(a), average-ranks(b), fn: "corr-test") }
+  let df = n - 2
+  let stat = if r == none { none } else if calc.abs(r) == 1 { r * float.inf } else { r * calc.sqrt(df / (1 - r * r)) }
+  let out = (estimate: r, statistic: stat, df: df, p-value: if stat == none { none } else { t-p-value(stat, df) }, n: n)
+  if method == "pearson" {
+    let (lo, hi) = if r == none or n < 4 { (none, none) } else if calc.abs(r) == 1 { (r, r) } else {
+      let z = calc.ln((1 + r) / (1 - r)) / 2
+      let h = z-quantile(1 - level) / calc.sqrt(n - 3)
+      let th(v) = { let e = calc.exp(2 * v); (e - 1) / (e + 1) }
+      (th(z - h), th(z + h))
+    }
+    out.insert("ci-low", lo)
+    out.insert("ci-high", hi)
+  }
   out
 }
 

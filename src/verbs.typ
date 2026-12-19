@@ -1,7 +1,8 @@
-#import "frame.typ": fail, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, key-ids, groups-of, all-missing, unify-dates, label-of, type-name, check-times, numeric, sortable, no-named, expect-unique, value-key, in-type, level-pos, fits-levels, level-positions, merge-levels
+#import "frame.typ": fail, is-date, midnight, is-frame, expect-frame, expect-columns, make, build, take, rows, key-of, key-ids, groups-of, all-missing, unify-dates, label-of, type-name, check-times, numeric, sortable, no-named, expect-unique, value-key, in-type, level-pos, fits-levels, level-positions, merge-levels
 #import "agg.typ": is-agg, expect-input, input-of, count, make-agg
 #import "formula.typ": is-formula, eval-formula, split-code
 #import "window.typ": is-op
+#import "load.typ": parse-as, kinds, no-match
 
 // Result types from aggregations' and column operations' `gives`: a result column whose
 // values are all missing gets that type, and `sum`'s 0 (no values) is 0.0 for a float column.
@@ -849,3 +850,165 @@
   for f in frames { expect-frame("concat", f) }
   if frames.len() == 1 { frames.first() } else { concat-impl(frames) }
 }
+
+/// Adds the missing combinations of the named columns' values, as tidyr's `complete`: e.g.
+/// a row for every region and month, so lines and grouped bars line up. Each column's values
+/// are its distinct present values (sorted), its levels if it has them, or the array given
+/// by name: `complete(t, "region", month: range(1, 13))`. Combinations that have rows keep
+/// them; new rows get the combination, `fill` for the columns named there (e.g.
+/// `fill: (units: 0)`) and `none` elsewhere. The result is in combination order (the first
+/// column varies slowest), then rows whose values aren't among the combinations (such as
+/// a missing value) in their order. `fill` only sets added rows; use `fill-missing` for
+/// missing values that were already there.
+#let complete = verb("complete", (t, ..args, fill: (:)) => {
+  let pos = args.pos()
+  let given = args.named()
+  let keys = pos + given.keys()
+  if keys.len() == 0 { fail("complete", "name the columns to complete, e.g. complete(t, \"region\", \"month\")") }
+  expect-columns("complete", t, keys)
+  expect-unique("complete", keys, what: "a column")
+  if type(fill) != dictionary { fail("complete", "fill must be a dictionary of column to value, e.g. fill: (units: 0)") }
+  expect-columns("complete", t, fill.keys())
+  for (name, v) in fill {
+    if name in keys { fail("complete", repr(name) + " is a column being completed, so fill can't set it") }
+    let ty = t.schema.at(name)
+    if v != none and type(v) != ty and not (ty in numeric and type(v) in numeric) and not all-missing(t.cols.at(name)) {
+      fail("complete", "fill for " + repr(name) + " must be " + repr(ty) + ", like the column, found " + type-name(v))
+    }
+    if name in t.levels and v != none and not fits-levels(t.levels.at(name), (v,)) {
+      fail("complete", "fill for " + repr(name) + " is " + repr(v) + ", which isn't one of the column's levels")
+    }
+  }
+  // each column's values, in order, without repeats
+  let values = keys.map(k => {
+    let ty = t.schema.at(k)
+    let vs = if k in given {
+      let g = given.at(k)
+      if type(g) != array { fail("complete", "give the values of " + repr(k) + " as an array, e.g. " + k + ": range(1, 13)") }
+      if k in t.levels { fail("complete", repr(k) + " has levels, which are its values; change the levels instead") }
+      for v in g {
+        if v == none or (type(v) != ty and not (ty in numeric and type(v) in numeric) and not all-missing(t.cols.at(k))) {
+          fail("complete", "the values given for " + repr(k) + " must be " + repr(ty) + ", like the column, found " + type-name(v))
+        }
+      }
+      g.map(v => in-type(ty, v))
+    } else if k in t.levels { t.levels.at(k) }
+    else {
+      let seen = (:)
+      for v in t.cols.at(k) { if v != none and value-key(v) not in seen { seen.insert(value-key(v), v) } }
+      if ty in sortable { seen.values().sorted() } else { seen.values() }
+    }
+    let unique = (:)
+    for v in vs { if value-key(v) not in unique { unique.insert(value-key(v), v) } }
+    unique.values()
+  })
+  let size = values.fold(1, (acc, vs) => acc * vs.len())
+  if size > 1000000 { fail("complete", "the combinations would make " + str(size) + " rows; complete fewer columns") }
+  // each combination with its key normalised as key-ids does, so its id is a plain repr
+  // (a function call per combination would be memoised: slow and memory-hungry)
+  let combos = (((), ()),)
+  for vs in values {
+    let next = ()
+    for (c, nc) in combos {
+      for v in vs {
+        let nv = if type(v) == float { v + 0.0 } else if type(v) == datetime and is-date(v) { midnight(v) } else { v }
+        next.push((c + (v,), nc + (nv,)))
+      }
+    }
+    combos = next
+  }
+  // the rows of each combination already present (ids as key-ids makes them)
+  let ids = key-ids(t, keys)
+  let rows-of = (:)
+  for (i, id) in ids.enumerate() { if id in rows-of { rows-of.at(id).push(i) } else { rows-of.insert(id, (i,)) } }
+  // each output row: a row number, or a combination to add
+  let entries = ()
+  let used = (:)
+  for (c, nc) in combos {
+    let id = if keys.len() == 1 { repr(nc.first()) } else { repr(nc) }
+    if id in rows-of { entries += rows-of.at(id); used.insert(id, true) } else { entries.push(c) }
+  }
+  for (i, id) in ids.enumerate() { if id not in used { entries.push(i) } }
+  let cols = (:)
+  for (name, c) in t.cols {
+    let j = keys.position(k => k == name)
+    let fv = fill.at(name, default: none)
+    let out = ()
+    for e in entries { out.push(if type(e) == int { c.at(e) } else if j != none { e.at(j) } else { fv }) }
+    cols.insert(name, out)
+  }
+  let keep = (:)
+  for (name, ty) in t.schema { if name not in given and name not in fill { keep.insert(name, ty) } }
+  let result = build("complete", cols, entries.len(), types: keep)
+  for k in keys { if all-missing(cols.at(k)) { result.schema.insert(k, t.schema.at(k)) } }
+  result.levels = t.levels
+  result
+})
+
+// int, float, bool, date and datetime, as read-csv reads them (with its default options)
+#let plain-rules = (thousands: none, decimal: ".", thousands-re: none, fmt: none)
+
+/// Splits a text column into several, as tidyr's `separate`: e.g. "Smith, John" into
+/// `last` and `first` with `separate(t, "name", into: ("last", "first"), sep: ", ")`. The new
+/// columns take the old one's place. `sep` is text, or a `regex(...)`; a value with fewer
+/// pieces gets `none` for the rest. A value with more pieces fails, unless `extra: "drop"`
+/// (drop them) or `extra: "merge"` (keep them, with their separators, in the last column).
+/// Give `none` in `into` to drop a piece. `convert: true` reads the pieces as numbers, true/false
+/// or dates when every piece in a column fits, as `read-csv` does.
+#let separate = verb("separate", (t, col, into: none, sep: ",", extra: "error", convert: false) => {
+  if type(col) != str { fail("separate", "expected one column name, e.g. separate(t, \"name\", into: (\"last\", \"first\"))") }
+  expect-columns("separate", t, (col,))
+  if t.schema.at(col) != str and not all-missing(t.cols.at(col)) {
+    fail("separate", "column " + repr(col) + " has type " + repr(t.schema.at(col)) + "; separate splits text (convert it with a formula, e.g. str(x))")
+  }
+  if type(into) != array or into.len() == 0 or into.any(n => n != none and type(n) != str) {
+    fail("separate", "into must be an array of new column names, e.g. into: (\"last\", \"first\")")
+  }
+  let named = into.filter(n => n != none)
+  if named.len() == 0 { fail("separate", "into names no column to keep") }
+  expect-unique("separate", named, what: "a new column")
+  for n in named { if n in t.cols and n != col { fail("separate", "there is already a column named " + repr(n) + "; rename or drop it first") } }
+  if not ((type(sep) == str and sep != "") or type(sep) == regex) { fail("separate", "sep must be non-empty text or a regex, e.g. sep: \", \"") }
+  if extra not in ("error", "drop", "merge") { fail("separate", "extra must be \"error\", \"drop\" or \"merge\", found " + repr(extra)) }
+  if type(convert) != bool { fail("separate", "convert must be true or false") }
+  let k = into.len()
+  let pieces = into.map(_ => ())
+  for (i, s) in t.cols.at(col).enumerate() {
+    if s == none { for j in range(k) { pieces.at(j).push(none) }; continue }
+    let ms = s.matches(sep)
+    for m in ms { if m.start == m.end { fail("separate", "sep matches empty text; give a separator that is at least one character") } }
+    if ms.len() > k - 1 and extra == "error" {
+      fail("separate", "row " + str(i + 1) + " splits into " + str(ms.len() + 1) + " pieces, " + repr(s) + ", but into names " + str(k) + "; use extra: \"merge\" or extra: \"drop\", or name more columns")
+    }
+    let start = 0
+    let out = ()
+    for m in ms.slice(0, calc.min(ms.len(), k - 1)) { out.push(s.slice(start, m.start)); start = m.end }
+    out.push(if ms.len() > k - 1 and extra == "drop" { s.slice(start, ms.at(k - 1).start) } else { s.slice(start) })
+    for j in range(k) { pieces.at(j).push(out.at(j, default: none)) }
+  }
+  if convert {
+    // loops, not closures: a closure call per value is memoised, which costs time and memory
+    for (j, vs) in pieces.enumerate() {
+      for kind in kinds.keys() {
+        let out = ()
+        for v in vs {
+          let p = if v == none or v == "" { none } else { parse-as(v, kind, plain-rules) }
+          if p == no-match { out = none; break }
+          out.push(p)
+        }
+        if out != none { pieces.at(j) = out; break }
+      }
+    }
+  }
+  let cols = (:)
+  let keep = (:)
+  for (name, c) in t.cols {
+    if name == col {
+      for (n, vs) in into.zip(pieces) { if n != none { cols.insert(n, vs) } }
+    } else { cols.insert(name, c); keep.insert(name, t.schema.at(name)) }
+  }
+  let result = build("separate", cols, t.n, types: keep)
+  for n in named { if all-missing(cols.at(n)) { result.schema.insert(n, str) } }
+  result.levels = t.levels.pairs().filter(((k, _)) => k != col).to-dict()
+  result
+})

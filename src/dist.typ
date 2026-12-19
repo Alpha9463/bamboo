@@ -94,6 +94,14 @@
   }
 }
 
+// Upper-tail p-value of an F statistic with `d1` and `d2` degrees of freedom: P(F ≥ f).
+#let f-p-value(f, d1, d2) = {
+  if f == float.inf { return 0.0 }
+  if f <= 0 { return 1.0 }
+  let w = d2 + d1 * f
+  calc.min(1.0, calc.max(0.0, beta-inc(d2 / 2, d1 / 2, d2 / w, d1 * f / w)))
+}
+
 // The t value with two-sided p-value `p` (e.g. 0.05 for a 95% interval): Newton's method
 // on `t-p-value`, whose slope is −2 × the t density, from the Cornish-Fisher estimate, kept
 // inside a bracket that shrinks with every step (doubling or bisecting when a step would
@@ -155,3 +163,15 @@
 
 // Upper-tail p-value of a chi-square statistic with `df` degrees of freedom.
 #let chisq-p-value(x, df) = calc.min(1.0, calc.max(0.0, gamma-q(df / 2, x / 2)))
+
+// The z value with two-sided normal p-value `p2` (P(|Z| > z) = p2), to about 15 digits:
+// Acklam's estimate, refined by Newton steps on gamma-q(½, z²/2), which is that p-value.
+#let z-quantile(p2) = {
+  let z = calc.abs(normal-quantile(p2 / 2))
+  for _ in range(3) {
+    let density = calc.exp(-z * z / 2) / calc.sqrt(2 * calc.pi)
+    if density == 0 { break }
+    z += (gamma-q(0.5, z * z / 2) - p2) / (2 * density)
+  }
+  z
+}
