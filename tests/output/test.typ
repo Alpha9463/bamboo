@@ -152,3 +152,100 @@
   #bb.table(bb.from-cols((v: (10, 50, -75))), bars: ("v",), bar-width: 2cm, columns: (8cm,), format: (v: x => if x == 50 [50 is a rather wide label] else [#x]), align: start)
 ]
 #bb.table(bb.from-cols((v: (10, 50))), bars: ("v",), columns: (1.5cm,), align: right, format: (v: x => if x == 50 [a rather wide label for fifty] else [#x]))
+
+// accounting formats
+#assert.eq(nf(bb.number(thousands: ",", negative: "parens"), -1234.5), "(1,234.5)")
+#assert.eq(nf(bb.number(prefix: "$", digits: 2, negative: "parens"), -5), "($5.00)")
+#assert.eq(nf(bb.number(prefix: "$", negative: "parens"), 5), "$5")
+#assert.eq(nf(bb.percent(negative: "parens"), -0.25), "(25%)")
+#assert.eq(nf(bb.percent(digits: 1), -0.0001), "0.0%") // no sign once rounded to zero
+#assert.eq(bb.number(negative-fill: red)(-3), text(fill: red, "−3"))
+#assert.eq(bb.percent(negative: "parens", negative-fill: red)(-0.5), text(fill: red, "(50%)"))
+#assert.eq(nf(bb.number(negative-fill: red), 3), "3")
+#assert.eq(bb.number(prefix: [\$], negative: "parens")(-3), [(#[\$]#"3"#"")])
+#assert(catch(() => bb.number(negative: "brackets")).contains("negative must be \"minus\""))
+#assert(catch(() => bb.percent(negative-fill: 3)).contains("negative-fill must be a color"))
+
+// colour scales, icons and header groups
+#let st = bb.from-cols((r: ("a", "b", "c"), x: (0, 5, 10), y: (-4, 0, 2), z: (1.5, none, 3.0)))
+#let fills-of(tab) = tab.children.filter(c => c.func() == table.cell and c.has("fill")).map(c => c.fill)
+#let bw = gradient.linear(white, black)
+#assert.eq(fills-of(bb.table(st, scale: (x: bw))), (0%, 50%, 100%).map(p => bw.sample(p)))
+#assert.eq(fills-of(bb.table(st, scale: (x: bw), scale-range: (0, 5))), (0%, 100%, 100%).map(p => bw.sample(p))) // clamped
+#assert.eq(fills-of(bb.table(st, scale: (x: bw, y: bw), scale-range: "all")), (4, 0, 9, 4, 14, 6).map(k => bw.sample(k / 14 * 100%))) // one range, -4 to 10
+#assert.eq(fills-of(bb.table(st, scale: (y: bw))), (0%, 2 / 3 * 100%, 100%).map(p => bw.sample(p)))
+#let dv = fills-of(bb.table(st, scale: (y: "diverging")))
+#assert.eq(dv.len(), 3)
+#assert.eq(dv.at(1).components().last(), 0%) // 0 is the clear middle of a diverging scale
+#assert.eq(fills-of(bb.table(st, scale: ("z",))).len(), 2) // no fill for a missing value
+#assert.eq(fills-of(bb.table(st, scale: (x: bw), highlight: (x: v => if v == 5 { red }))), (bw.sample(0%), red, bw.sample(100%)))
+#assert.eq(fills-of(bb.table(bb.from-cols((x: (3, 3))), scale: (x: bw))), (bw.sample(50%),) * 2)
+#let ict = bb.table(st, icons: (y: "arrows", x: "dots"))
+#assert.eq(ict.children.len(), 1 + 3 * 4)
+#assert(repr(ict).contains("polygon") and repr(ict).contains("circle"))
+#let hg = bb.table(st, header-groups: (Values: ("x", "y")), sparklines: (t: ("x", "y")))
+#let hcells = hg.children.first().children
+#assert.eq(hcells.len(), 4 + 2) // r, Values, z, t on top; then x and y
+#assert.eq((hcells.at(0).rowspan, hcells.at(1).colspan), (2, 2))
+#assert.eq(bb.table(st, header-groups: ("Last two": ("z", "t")), sparklines: (t: ("x", "y"))).children.first().children.len(), 4 + 2)
+#ict
+#hg
+#bb.table(st, scale: ("x", "y"), icons: (y: "arrows"), bars: ("y",), header-groups: (Values: ("x", "y")), format: (y: bb.number(negative: "parens", negative-fill: red)))
+#assert(catch(() => bb.table(st, scale: ("r",))).contains("colour scales need a number column, but \"r\""))
+#assert(catch(() => bb.table(st, scale: (x: red))).contains("must be auto, \"diverging\" or a gradient"))
+#assert(catch(() => bb.table(st, scale: (1,))).contains("scale must name number columns"))
+#assert(catch(() => bb.table(st, scale: ("x",), scale-range: (5, 1))).contains("two increasing numbers"))
+#assert(catch(() => bb.table(st, scale: ("x",), scale-range: "row")).contains("scale-range must be"))
+#assert(catch(() => bb.table(st, icons: (x: "flags"))).contains("must be \"arrows\" or \"dots\""))
+#assert(catch(() => bb.table(st, icons: ("x",))).contains("icons must be a dictionary"))
+#assert(catch(() => bb.table(st, group: "r", icons: (r: "dots"))).contains("isn't shown"))
+#assert(catch(() => bb.table(st, header-groups: (A: ("x", "z")))).contains("needs adjacent columns"))
+#assert(catch(() => bb.table(st, header-groups: (A: ("x", "y"), B: ("y", "z")))).contains("in two header groups"))
+#assert(catch(() => bb.table(st, header-groups: (A: ("x", "nope")))).contains("no column named \"nope\""))
+#assert(catch(() => bb.table(st, header-groups: (A: "x"))).contains("needs an array of column names"))
+#assert(catch(() => bb.table(st, group: "r", header-groups: (A: ("r", "x")))).contains("isn't shown"))
+
+// subtotals, merge, row-fill, striped, top and bottom
+#let mt = bb.from-cols((g: ("a", "a", "b", "b", "b"), k: ("x", "x", "x", "y", "y"), u: (1, 2, 3, 4, 5)))
+#let sub = bb.table(mt, group: "g", subtotals: (u: bb.sum("u")), totals: (u: bb.sum("u")))
+#assert.eq(sub.children.len(), 1 + 2 + 5 * 2 + 2 * 2 + 1 + 2) // header, headings, rows, subtotals, hline, totals
+#assert(repr(sub).contains("[Subtotal]") and repr(sub).contains("[3]") and repr(sub).contains("[12]"))
+#assert(repr(bb.table(mt, group: "g", subtotals: (k: [Sum], u: bb.mean("u")))).contains("[Sum]"))
+#let cut-sub = bb.table(mt, group: "g", subtotals: (u: bb.sum("u")), max-rows: 4)
+#assert.eq(cut-sub.children.len(), 1 + 2 + 4 * 2 + 2 + 1) // only group a is complete
+#let mg = bb.table(mt, merge: ("g", "k"))
+#let spans = mg.children.filter(c => c.func() == table.cell and c.has("rowspan")).map(c => c.rowspan)
+#assert.eq(spans, (2, 2, 3, 2)) // k: x x / x / y y, its run of x breaking where g changes (a one-row cell is plain)
+#assert.eq(mg.children.len(), 1 + 5 + 2 + 3) // header, u, then g's and k's merged cells
+#assert.eq(bb.table(mt, merge: "k", group: "g").children.filter(c => c.func() == table.cell and c.has("rowspan")).map(c => c.rowspan), (2, 2))
+#let fills2(tab) = tab.children.filter(c => c.func() == table.cell and c.has("fill") and c.fill != none).map(c => c.fill)
+#assert.eq(fills2(bb.table(mt, striped: yellow)).len(), 2 * 3)
+#assert.eq(fills2(bb.table(mt, row-fill: r => if r.g == "b" and r.u > 3 { blue })), (blue,) * 6)
+#assert.eq(fills2(bb.table(mt, merge: ("g",), striped: yellow)), (yellow,) * 4) // g's merged cells take none
+#assert.eq(fills2(bb.table(mt, top: (u: 2))).len(), 2)
+#assert.eq(fills2(bb.table(bb.from-cols((u: (5, 5, 1, 3))), top: (u: (1, blue)), bottom: (u: (2, red)))), (blue, blue, red, red))
+#assert.eq(fills2(bb.table(mt, top: (u: 2), highlight: (u: v => if v == 5 { red }), striped: yellow)).slice(0, 2), (yellow, yellow))
+#assert.eq(fills2(bb.table(mt, top: (u: 0))).len(), 0)
+#sub
+#mg
+#bb.table(mt, merge: ("g",), striped: true, top: (u: 1), bottom: (u: 1), sparklines: (s: ("u", "u")), row-fill: r => if r.k == "y" { green.transparentize(80%) })
+#assert(catch(() => bb.table(mt, subtotals: (u: bb.sum("u")))).contains("subtotals need group"))
+#assert(catch(() => bb.table(mt, group: "g", subtotals: (u: 3))).contains("the subtotal for \"u\" must be an aggregation"))
+#assert(catch(() => bb.table(mt, merge: 3)).contains("merge must name columns"))
+#assert(catch(() => bb.table(mt, merge: ("nope",))).contains("no column named"))
+#assert(catch(() => bb.table(mt, group: "g", merge: ("g",))).contains("can't be merged"))
+#assert(catch(() => bb.table(mt, row-fill: red)).contains("row-fill must be a function"))
+#assert(catch(() => bb.table(mt, row-fill: r => 3)).contains("row-fill must return a fill"))
+#assert(catch(() => bb.table(mt, striped: "yes")).contains("striped must be true, false or a fill"))
+#assert(catch(() => bb.table(mt, top: (u: -1))).contains("must be a count such as 3"))
+#assert(catch(() => bb.table(mt, top: (u: (2, 3)))).contains("must be a color"))
+#assert(catch(() => bb.table(mt, bottom: (k: 2))).contains("bottom highlights need a number column"))
+#assert(catch(() => bb.table(mt, top: ("u",))).contains("top must be a dictionary"))
+#assert.eq(fills2(bb.table(bb.from-cols((u: (1, 5, 3))), row-fill: r => if r.u > 2 { yellow })), (yellow, yellow))
+#assert.eq(fills2(bb.table(mt, merge: ("g",), fill: yellow)).len(), 0) // merged cells don't set fill: none over table()'s
+#assert(catch(() => bb.table(st, header-groups: (A: ("x", "x")))).contains("named twice in header group"))
+#[
+  #set text(dir: rtl)
+  #bb.table(st, icons: (x: "dots", y: "arrows"), bars: ("y",))
+]
+#bb.table(st, icons: (z: "dots"), align: left)

@@ -655,7 +655,7 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 
 = Tables
 
-#fn("table(t, format: (:), digits: none, max-rows: 50, totals: none, group: none,\n  highlight: (:), bars: (:), bar-width: 2.5cm, sparklines: (:), ..args)")[
+#fn("table(t, format: (:), digits: none, max-rows: 50, totals: none, group: none,\n  highlight: (:), bars: (:), bar-width: 2.5cm, sparklines: (:), scale: (:),\n  scale-range: \"column\", icons: (:), header-groups: (:), subtotals: none,\n  merge: (), row-fill: none, striped: false, top: (:), bottom: (:), ..args)")[
   Renders a frame with Typst's `table()`; the header repeats on every page.
   - `format`: per-column functions from value to content, e.g. `(price: v => [\$#v])`. They
     also receive `none` for missing values.
@@ -680,6 +680,37 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
     work too); a value wider than `bar-width` runs past its bar.
   - `sparklines`: new columns, after the others, each a small line chart of a row's values
     in the columns named, e.g. `(trend: ("Q1", "Q2", "Q3", "Q4"))` after a `pivot`.
+  - `scale`: number columns whose cells are shaded by value, as a spreadsheet's colour
+    scales: `("Q1", "Q2")` shades from clear to blue, and per column `"diverging"` shades
+    values below 0 red and above 0 blue (centred on 0), or a `gradient` is sampled from low
+    to high, e.g. `(change: "diverging", Q1: gradient.linear(white, green))`. A `highlight`
+    fill wins over the scale. `scale-range` sets what the shades span: `"column"` (each
+    column's own smallest to largest value), `"all"` (one range over all the scaled
+    columns, for a heatmap) or two numbers such as `(0, 1)`, used as given (a diverging
+    scale is then centred on their middle).
+  - `icons`: number columns with an icon before each value: `"arrows"` (green ▲
+    above 0, red ▼ below, grey ▶ at 0) or `"dots"` (green, amber and red for the top, middle
+    and bottom third of the column's range), e.g. `(change: "arrows")`. The icon is centred
+    on the cell's height, so keep such columns wide enough for values not to wrap.
+  - `header-groups`: labels over adjacent columns, as an extra header row, e.g.
+    `(Units: ("Q1", "Q2", "Q3", "Q4"))`; the other column names span both header rows.
+  - `subtotals`: with `group`, a bold row after each group's rows, written as `totals` but
+    worked out over the group: `(units: bb.sum("units"))`. The first column says
+    "Subtotal", or the text given for it. A group cut short by `max-rows` gets none. As with
+    the headings, each run of a group's value counts as a group, so sort by it first.
+  - `merge`: columns whose repeated values are shown once, in a cell spanning their rows,
+    e.g. `("region", "quarter")`. A run also ends where a group starts or where the run of
+    an earlier column in `merge` ends, so quarters nest within regions. A merged cell split
+    by a page break shows its value only on the first page.
+  - `row-fill`: a function from a row (a dictionary of all its values, shown or not) to a
+    fill for the whole row, or `none`: `row => if row.units > 100 { yellow.lighten(60%) }`.
+    `striped: true` shades every other row light grey (afresh in each group), or give a fill.
+  - `top` and `bottom`: number columns whose largest or smallest $n$ values are filled
+    green or red, ties included: `(units: 3)`, or with a fill, `(units: (3, yellow))`.
+  - When several fills apply to a cell, the first of `highlight`, `top` and `bottom`,
+    `scale`, then `row-fill` and `striped` wins. Merged cells spanning rows take no row fill.
+  - Bars, colour scales, icons and `top` and `bottom` are worked out over all rows, also
+    those `max-rows` hides; infinite values get none of them.
   - Named arguments such as `columns`, `align` and `stroke` go to `table()`; style it further
     with `show` and `set` rules as usual.
 ]
@@ -694,21 +725,54 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
   sparklines: (trend: ("Q1", "Q2", "Q3", "Q4")))
 ```)
 
+#example(```
+#let change = bb.pipe(sales,
+  bb.mutate(quarter: `"Q" + str(calc.ceil(date.month() / 3))`),
+  bb.pivot("region", columns: "quarter", value: bb.sum("units"), fill: 0),
+  bb.mutate(year: bb.row-sum("Q1", "Q2", "Q3", "Q4"),
+    change: `Q4 - Q1`, growth: `Q4 / Q1 - 1`),
+)
+#bb.table(change,
+  scale: ("Q1", "Q2", "Q3", "Q4"), scale-range: "all",
+  icons: (change: "arrows", growth: "dots"),
+  header-groups: (Units: ("Q1", "Q2", "Q3", "Q4", "year"),
+    "Q4 vs Q1": ("change", "growth")),
+  format: (growth: bb.percent(digits: 1,
+    negative: "parens", negative-fill: red)))
+```)
+
+#example(```
+#let by-quarter = bb.pipe(sales,
+  bb.mutate(quarter: `"Q" + str(calc.ceil(date.month() / 3))`),
+  bb.filter(`region in ("East", "North") and quarter in ("Q1", "Q2")`),
+  bb.group-by("region", "quarter", "product",
+    units: bb.sum("units")),
+  bb.sort("region", "quarter", "product"),
+)
+#bb.table(by-quarter, group: "region", merge: ("quarter",),
+  subtotals: (units: bb.sum("units")),
+  totals: (units: bb.sum("units")),
+  top: (units: 3), striped: true)
+```)
+
 #fn("sparkline(values, width: 2cm, height: 1em, stroke: 0.8pt + rgb(\"#3a6ea5\"))")[
   A small line chart of an array of numbers, for a table cell or running text: each line is
   scaled to its own smallest and largest value, `none` leaves a gap, and the last value (and
   any value with gaps on both sides) gets a dot. In text, e.g. `Units #bb.sparkline(bb.col(monthly, "units")) by month`.
 ]
 
-#fn("number(digits: none, thousands: none, decimal: \".\", prefix: \"\", suffix: \"\")")[
+#fn("number(digits: none, thousands: none, decimal: \".\", prefix: \"\", suffix: \"\",\n  negative: \"minus\", negative-fill: none)")[
   A function for `format`: shows numbers with `digits` decimals (default: as Typst shows
   them), digits grouped by `thousands` (e.g. `","`), `decimal` for the point, and a `prefix`
   and `suffix`: `bb.number(digits: 2, thousands: ",", prefix: "$")` shows `$1,234.50`, and
-  `−$5.00` for −5 (the sign goes before the prefix).
+  `−$5.00` for −5 (the sign goes before the prefix). As accountants write them,
+  `negative: "parens"` shows negative numbers in brackets, `($5.00)`, and `negative-fill`
+  colours them, e.g. `negative-fill: red`.
 ]
-#fn("percent(digits: 0, thousands: none, decimal: \".\")")[
+#fn("percent(digits: 0, thousands: none, decimal: \".\", negative: \"minus\",\n  negative-fill: none)")[
   A function for `format` that shows fractions as percentages: `0.256` as `26%`, or `25.6%`
-  with `digits: 1`. Unlike for `number`, `digits` can't be `none`.
+  with `digits: 1`. Unlike for `number`, `digits` can't be `none`; `negative` and
+  `negative-fill` are as for `number`.
 ]
 
 #example(```

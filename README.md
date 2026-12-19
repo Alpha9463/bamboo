@@ -64,8 +64,10 @@ What it covers:
   `corr-test` (with p-values and confidence intervals), and
   aggregations for standard errors, confidence intervals, skewness, kurtosis and growth rates.
 - **Output:** `table` renders a frame, with number formats (`number(thousands: ",")`,
-  `percent()`), a totals row, group headings, highlighted cells, data bars and
-  sparklines (`sparkline` also works in running text); `col`, `split`, `hist`
+  `percent()`, accounting brackets and red negatives), totals and subtotals, group headings,
+  merged cells, spanning column headers, and spreadsheet-style formatting: highlighted cells,
+  colour scales, icons, top and bottom values, striped rows, data bars and sparklines
+  (`sparkline` also works in running text); `col`, `split`, `hist`
   and `box-stats` feed [Lilaq](https://typst.app/universe/package/lilaq) plots; the manual's
   Charts chapter shows lines, grouped and stacked bars, error bars, fitted lines and more.
 
