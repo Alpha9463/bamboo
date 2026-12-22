@@ -207,6 +207,9 @@
 ///   they also receive `none` for missing values.
 /// - digits: decimals to show for float columns, e.g. `digits: 2` shows 2.50 (default
 ///   `none`: as Typst displays them). A `format` function for a column takes precedence.
+/// - labels: header text or content for columns, sparkline columns included, e.g.
+///   `(price: [Price (€)], r2: $R^2$)`; other columns show their name. Every other option
+///   still takes the column's own name.
 /// - max-rows: rows to show before truncating (default 50; `none` shows all). Large tables are
 ///   slow and memory-hungry to lay out, so summarise before displaying.
 /// - totals: a bold row at the end, written `column: aggregation` over all rows, e.g.
@@ -252,7 +255,7 @@
 ///   and bottom are over all rows, also those `max-rows` hides; infinite values get none.
 /// - ..args: passed to `table()` (e.g. `columns`, `align`, `stroke`). By default number
 ///   columns are right-aligned and others left-aligned.
-#let table(t, format: (:), digits: none, max-rows: 50, totals: none, group: none, highlight: (:), bars: (:), bar-width: 2.5cm, sparklines: (:), scale: (:), scale-range: "column", icons: (:), header-groups: (:), subtotals: none, merge: (), row-fill: none, striped: false, top: (:), bottom: (:), ..args) = {
+#let table(t, format: (:), digits: none, labels: (:), max-rows: 50, totals: none, group: none, highlight: (:), bars: (:), bar-width: 2.5cm, sparklines: (:), scale: (:), scale-range: "column", icons: (:), header-groups: (:), subtotals: none, merge: (), row-fill: none, striped: false, top: (:), bottom: (:), ..args) = {
   expect-frame("table", t)
   if args.pos().len() > 0 { fail("table", "extra cells can't be added; use named table() arguments only") }
   if type(format) != dictionary { fail("table", "format must be a dictionary of column name to function") }
@@ -362,6 +365,13 @@
 
   // the header: one row, or two with the group labels above their columns
   let shown-names = names + spark-names
+  if type(labels) != dictionary { fail("table", "labels must be a dictionary of column name to its header, e.g. (price: [Price (€)])") }
+  for (name, label) in labels {
+    if name == group { fail("table", "the group column isn't shown, so it can't have a label") }
+    if name not in shown-names { expect-columns("table", t, (name,)) }
+    if type(label) not in (str, content, symbol) { fail("table", "the label for " + repr(name) + " must be text or content, found " + type-name(label)) }
+  }
+  let label-for(n) = [#labels.at(n, default: n)]
   if type(header-groups) != dictionary { fail("table", "header-groups must be a dictionary of label to adjacent columns, e.g. (Sales: (\"Q1\", \"Q2\"))") }
   let group-at = (:) // first column's position → (label, column count)
   let grouped = ()
@@ -380,14 +390,14 @@
     if pos.last() - pos.first() + 1 != pos.len() { fail("table", "header group " + repr(label) + " needs adjacent columns; select or reorder the columns first") }
     group-at.insert(str(pos.first()), (label, pos.len()))
   }
-  let header = if header-groups.len() == 0 { shown-names.map(n => [#n]) } else {
+  let header = if header-groups.len() == 0 { shown-names.map(label-for) } else {
     let upper = ()
     for (i, n) in shown-names.enumerate() {
       let g = group-at.at(str(i), default: none)
       if g != none { upper.push(std.table.cell(colspan: g.at(1), align: center)[#g.at(0)]) }
-      else if n not in grouped { upper.push(std.table.cell(rowspan: 2, align: std.bottom)[#n]) }
+      else if n not in grouped { upper.push(std.table.cell(rowspan: 2, align: std.bottom, label-for(n))) }
     }
-    upper + shown-names.filter(n => n in grouped).map(n => [#n])
+    upper + shown-names.filter(n => n in grouped).map(label-for)
   }
   let shown = if max-rows == none { t.n } else { calc.min(max-rows, t.n) }
   let float-value(v) = if v == none { show-value(v) } else { [#fixed(v, digits)] }

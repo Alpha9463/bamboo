@@ -249,3 +249,17 @@
   #bb.table(st, icons: (x: "dots", y: "arrows"), bars: ("y",))
 ]
 #bb.table(st, icons: (z: "dots"), align: left)
+
+// labels: header text or content per column, sparkline columns included
+#let heads(tab) = tab.children.first().children.map(c => if c.func() == table.cell { c.body } else { c })
+#let lb = bb.table(st, labels: (x: [Price (€)], z: $R^2$, t: "Trend"), sparklines: (t: ("x", "y")), format: (x: bb.number(digits: 1)), totals: (x: bb.sum("x")))
+#assert.eq(heads(lb), ([#"r"], [Price (€)], [#"y"], [#$R^2$], [#"Trend"]))
+#assert(repr(lb).contains("[15.0]")) // the other options still use the column's own name
+// in both header rows, with header-groups naming columns, not labels
+#assert.eq(heads(bb.table(st, labels: (r: [Row], y: [Why]), header-groups: (V: ("x", "y")))), ([#[Row]], [#"V"], [#"z"], [#"x"], [Why]))
+#assert.eq(heads(bb.table(st, labels: (x: "Same", y: "Same", z: []))), ([#"r"], [#"Same"], [#"Same"], []))
+#lb
+#assert(catch(() => bb.table(st, labels: (nope: [A]))).contains("no column named \"nope\""))
+#assert(catch(() => bb.table(st, labels: ("A", "B"))).contains("labels must be a dictionary"))
+#assert(catch(() => bb.table(st, labels: (x: 3))).contains("the label for \"x\" must be text or content, found int"))
+#assert(catch(() => bb.table(st, group: "r", labels: (r: [Row]))).contains("isn't shown"))

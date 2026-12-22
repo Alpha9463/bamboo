@@ -655,13 +655,16 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 
 = Tables
 
-#fn("table(t, format: (:), digits: none, max-rows: 50, totals: none, group: none,\n  highlight: (:), bars: (:), bar-width: 2.5cm, sparklines: (:), scale: (:),\n  scale-range: \"column\", icons: (:), header-groups: (:), subtotals: none,\n  merge: (), row-fill: none, striped: false, top: (:), bottom: (:), ..args)")[
+#fn("table(t, format: (:), digits: none, labels: (:), max-rows: 50, totals: none,\n  group: none, highlight: (:), bars: (:), bar-width: 2.5cm, sparklines: (:), scale: (:),\n  scale-range: \"column\", icons: (:), header-groups: (:), subtotals: none,\n  merge: (), row-fill: none, striped: false, top: (:), bottom: (:), ..args)")[
   Renders a frame with Typst's `table()`; the header repeats on every page.
   - `format`: per-column functions from value to content, e.g. `(price: v => [\$#v])`. They
     also receive `none` for missing values.
   - `digits`: decimals shown for float columns, e.g. `digits: 2` shows `2.50`; digits beyond
     about 15 significant figures are cut rather than rounded. A `format` function for a
     column replaces it, so round there too, e.g. `v => [\$#calc.round(v, digits: 2)]`.
+  - `labels`: what the header shows for a column, as text or content, e.g.
+    `(price: [Price (€)], r2: $R^2$)`; other columns show their name. Sparkline columns can
+    have one too. Every other option still takes the column's own name.
   - Number columns are right-aligned unless you pass `align`. Wide frames such as
     `describe` output fit better in smaller text: `#set text(size: 8pt)` before the table.
   - `max-rows`: rows shown before a "… more rows" line (`none` shows all).
@@ -783,7 +786,9 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 )
 #bb.table(report,
   group: "region",
-  format: (revenue: bb.number(digits: 2, thousands: ",", prefix: "$")),
+  labels: (product: [Product], units: [Units sold],
+    revenue: [Revenue (\$)]),
+  format: (revenue: bb.number(digits: 2, thousands: ",")),
   highlight: (units: v => if v > 300 { green.lighten(70%) }),
   totals: (product: [All regions],
     units: bb.sum("units"), revenue: bb.sum("revenue")),
