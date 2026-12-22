@@ -17,11 +17,12 @@ lint:
   cargo clippy --manifest-path plugin/Cargo.toml --all-targets -- -D warnings
   cargo clippy --manifest-path plugin/Cargo.toml --target wasm32-unknown-unknown --release -- -D warnings
 
-# generate manual
+# generate the manual, thumbnails and example report
 doc: plugin
   typst compile --root . docs/manual.typ docs/manual.pdf
   typst compile --root . docs/thumbnail.typ thumbnail-light.svg
   typst compile --root . --input theme=dark docs/thumbnail.typ thumbnail-dark.svg
+  typst compile --root . examples/report.typ examples/report.pdf
 
 # run test suite (Rust unit tests, then Typst tests)
 test *args: plugin

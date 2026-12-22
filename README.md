@@ -76,6 +76,14 @@ Every operation takes time roughly proportional to the number of rows. At 100,00
 takes under a second, most operations 0.2 to 0.8 seconds, and `corr` of five columns
 about 1.5 seconds.
 
+## Example
+
+[This two-page report](https://github.com/Alpha9463/bamboo/blob/main/examples/report.pdf) starts from
+a messy CSV export (title lines, decimal commas, duplicates, mixed spellings and units) and ends with
+tables, charts and regression results; the numbers in its text are worked out from the data too.
+See its [source](https://github.com/Alpha9463/bamboo/blob/main/examples/report.typ) and
+[data](https://github.com/Alpha9463/bamboo/blob/main/examples/bamboo-trial.csv) (made up).
+
 ## Documentation
 
 The [manual](https://github.com/Alpha9463/bamboo/releases/latest/download/manual.pdf) (PDF) documents every function with examples. See the [changelog](CHANGELOG.md) for what changed in each version.

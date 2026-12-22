@@ -28,6 +28,7 @@ just lint    # rustfmt and clippy for the plugin
 | `tests/` | tytanic tests, one folder per test. |
 | `bench/` | Benchmark scripts. Generated data is not committed. |
 | `docs/` | The manual and thumbnail sources. |
+| `examples/` | The example report linked from the README: source, data and the PDF `just doc` builds (commit it when it changes). |
 | `scripts/` | Packaging scripts from the package template (Apache-2.0, see `scripts/README.md`). |
 
 ## Workflow
