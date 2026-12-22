@@ -653,6 +653,40 @@ $p = #calc.round(k.p-value, digits: 3)$, n = #k.n.
 $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 ```)
 
+#fn("ols-table(..fits, headers: auto, labels: (:), digits: 3,\n  stars: (0.05, 0.01, 0.001), stats: (n: $n$, r2: $R^2$, adj-r2: [Adjusted $R^2$]),\n  note: auto, ..args)")[
+  Shows fits from `ols` side by side, as papers do: a column per fit and a row per term, with
+  each standard error in brackets under its estimate. Spread an array of fits: `..fits`.
+  - `headers`: one header per fit, e.g. `([Base], [Full])`; by default (1), (2) and so on.
+  - `labels`: text or content for terms, e.g. `(price: [Price (€)], intercept: [Constant])`.
+  - `digits`: decimals of every number but the row count. A very small estimate shows as
+    `0.000`; give more digits, or rescale the predictor first (e.g. to thousands).
+  - `stars`: p-value levels. An estimate gets one star for each level its p-value is below, so
+    by default \* means $p < 0.05$, \*\* $p < 0.01$ and \*\*\* $p < 0.001$. Fields differ:
+    economics often uses `(0.1, 0.05, 0.01)`. `none` leaves stars out.
+  - `stats`: the rows under the terms, as labels for any of `n`, `r2`, `adj-r2` and `sigma`,
+    e.g. `(n: [Observations], r2: $R^2$)`.
+  - `note`: the line under the table, by default what the brackets and stars mean; give your
+    own (e.g. in another language) or `none`. In a table that breaks across pages the note
+    can end up alone on the last one.
+  - Other named arguments, such as `stroke`, go to `table()`.
+
+  Each fit uses the rows complete for its own columns, so compare the `n` row before comparing
+  models. The headers don't name the $y$ column; say it in the caption.
+]
+
+#example(```
+#let monthly = bb.mutate(sales, month: `date.month()`)
+#figure(
+  bb.ols-table(
+    bb.ols(monthly, "units", "price"),
+    bb.ols(monthly, "units", "price", "month"),
+    headers: ([Price only], [With month]),
+    labels: (intercept: [Constant], price: [Price (\$)], month: [Month]),
+  ),
+  caption: [Units per order, by least squares],
+)
+```)
+
 = Tables
 
 #fn("table(t, format: (:), digits: none, labels: (:), max-rows: 50, totals: none,\n  group: none, highlight: (:), bars: (:), bar-width: 2.5cm, sparklines: (:), scale: (:),\n  scale-range: \"column\", icons: (:), header-groups: (:), subtotals: none,\n  merge: (), row-fill: none, striped: false, top: (:), bottom: (:), ..args)")[

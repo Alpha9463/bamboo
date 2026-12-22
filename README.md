@@ -60,7 +60,8 @@ What it covers:
 - **Ordered categories:** `levels(t, size: ("S", "M", "L"))` makes sorting, grouping and
   pivoting follow that order (and `value-counts` within equal counts); `cut` bins get one automatically.
 - **Statistics:** `describe` (also per group), `corr` (Pearson or Spearman), `cov`, `ols`
-  (least squares with standard errors, p-values and R²), `t-test`, `anova`, `chisq-test` and
+  (least squares with standard errors, p-values and R²; `ols-table` shows models side by
+  side), `t-test`, `anova`, `chisq-test` and
   `corr-test` (with p-values and confidence intervals), and
   aggregations for standard errors, confidence intervals, skewness, kurtosis and growth rates.
 - **Output:** `table` renders a frame, with number formats (`number(thousands: ",")`,

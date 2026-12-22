@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ols-table` shows several `ols` fits side by side, as papers do: standard errors in brackets, significance stars, the number of rows and R², with headers, term labels, star levels and the note adjustable.
 - `table` takes `labels`, the header text or content for a column, e.g. `labels: (price: [Price (€)], r2: $R^2$)`, without renaming the column.
 
 ## 0.3.0 - 2026-12-19

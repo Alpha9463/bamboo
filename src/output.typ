@@ -574,3 +574,67 @@
     ..total-row,
   )
 }
+
+/// Regression results side by side, as papers show them: a column per fit from `ols`, a row per
+/// term with its estimate and significance stars above its standard error in brackets, then
+/// each fit's number of rows and R². For example `ols-table(ols(t, "y", "a"), ols(t, "y", "a", "b"))`.
+/// - headers: one header per fit, e.g. `([Base], [Full])` (default (1), (2), …).
+/// - labels: text or content for terms, e.g. `(price: [Price (€)], intercept: [Constant])`.
+/// - digits: decimals of every number but the row count.
+/// - stars: p-value levels; a p-value gets a star for each level it is below. `none` for no stars.
+/// - stats: the rows below the terms, a dictionary from "n", "r2", "adj-r2" or "sigma" to
+///   the row's label.
+/// - note: the line under the table (default: what the brackets and stars mean); `none` for none.
+/// - ..args: passed to `table()`, e.g. `stroke`.
+#let ols-table(..args, headers: auto, labels: (:), digits: 3, stars: (0.05, 0.01, 0.001), stats: (n: $n$, r2: $R^2$, adj-r2: [Adjusted $R^2$]), note: auto) = {
+  let fail = fail.with("ols-table")
+  let is-label(x) = type(x) in (str, content, symbol)
+  let fits = args.pos()
+  if fits.len() == 0 { fail("give at least one fit, e.g. ols-table(ols(t, \"y\", \"x\"))") }
+  for f in fits {
+    if type(f) == array { fail("expected fits, found an array; spread it: ols-table(..fits)") }
+    if type(f) != dictionary or ("summary", "n", "r2", "adj-r2", "sigma").any(k => k not in f) { fail("expected the result of ols, found " + type-name(f)) }
+  }
+  if headers == auto { headers = range(fits.len()).map(i => "(" + str(i + 1) + ")") }
+  if type(headers) != array or not headers.all(is-label) { fail("headers must be an array of text or content, e.g. ([Base], [Full])") }
+  if headers.len() != fits.len() { fail("needs one header per fit: found " + str(headers.len()) + " for " + str(fits.len())) }
+  if type(digits) != int or digits < 0 { fail("digits must be a non-negative integer") }
+  if stars == none { stars = () }
+  if type(stars) != array or stars.any(p => type(p) not in numeric or p <= 0 or p >= 1) { fail("stars must be an array of p-value levels between 0 and 1, e.g. (0.05, 0.01), or none") }
+  stars = stars.dedup().sorted().rev()
+  let known = ("n", "r2", "adj-r2", "sigma")
+  if type(stats) != dictionary or stats.keys().any(k => k not in known) or not stats.values().all(is-label) {
+    fail("stats can show " + known.map(repr).join(", ") + ", each with its label, e.g. (n: [Observations], r2: $R^2$)")
+  }
+
+  // each fit's cells by term; a dictionary keeps the terms in the order they first appear
+  let num(v) = if v == none { "–" } else { fixed(v, digits) }
+  let rows = (:)
+  for (i, f) in fits.enumerate() {
+    let s = f.summary.cols
+    for (term, est, se, p) in array.zip(s.term, s.estimate, s.std-error, s.p-value) {
+      let row = rows.at(term, default: ([],) * fits.len())
+      row.at(i) = [#(num(est) + if p != none { "*" * stars.filter(l => p < l).len() })#linebreak()#("(" + num(se) + ")")]
+      rows.insert(term, row)
+    }
+  }
+  if type(labels) != dictionary or not labels.values().all(is-label) { fail("labels must be a dictionary of term to text or content, e.g. (price: [Price (€)])") }
+  for name in labels.keys() { if name not in rows { fail("no term named " + repr(name) + " (terms: " + rows.keys().map(repr).join(", ") + ")") } }
+
+  let tab = std.table(
+    ..((columns: 1 + fits.len(), stroke: none, align: (x, _) => if x == 0 { left } else { center }) + args.named()),
+    std.table.hline(),
+    std.table.header([], ..headers.map(h => [#h])),
+    std.table.hline(stroke: 0.5pt),
+    ..for (term, row) in rows { ([#labels.at(term, default: term)], ..row) },
+    std.table.hline(stroke: 0.5pt),
+    ..for (key, label) in stats { ([#label], ..fits.map(f => [#if key == "n" { str(f.n) } else { num(f.at(key)) }])) },
+    std.table.hline(),
+  )
+  if note == auto {
+    note = [Standard errors in brackets.#for (i, l) in stars.enumerate() [#if i > 0 [,] #box[#("*" * (i + 1)) $p < #l$]]] // boxed, so no line break within
+  } else if note != none and not is-label(note) { fail("note must be text or content, or none for no note; found " + type-name(note)) }
+  // under the table, not in it: a cell across the columns would widen them to fit the note
+  // shortcut: a table that fills its page leaves the note alone on the next; fine for short tables
+  block(if note == none { tab } else { block(below: 0.6em, tab) + block(above: 0.6em, text(0.85em, note)) })
+}
