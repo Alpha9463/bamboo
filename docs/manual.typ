@@ -633,17 +633,21 @@ $p = #calc.round(k.p-value, digits: 3)$, n = #k.n.
 
 #fn("ols(t, y, ..xs, intercept: true)")[
   Fits `y` as a linear function of the predictors by least squares, using the rows where every
-  value is present. Returns a dictionary:
-  - `coef`: estimates by name, e.g. `fit.coef.units` and `fit.coef.intercept`;
+  value is present. A text or boolean predictor stands for its categories: each but the first
+  gets a term, its difference from the first, named like `feed: Compost`. The first is the
+  first in sorted order, or the first of the column's `levels`; without an intercept, the first
+  such predictor gets a term for every category, as in R. To treat numbers as categories, make
+  them text first, e.g. ``` mutate(year: `str(year)`)```. Returns a dictionary:
+  - `coef`: estimates by name, e.g. `fit.coef.units`, `fit.coef.intercept` and
+    `fit.coef.at("feed: Compost")`;
   - `summary`: a frame with columns `term`, `estimate`, `std-error`, `t-value` and
     `p-value` (two-sided, from Student's t with n − k degrees of freedom, as R and
     statsmodels report);
   - `r2`, `adj-r2`: the coefficient of determination and its adjusted form (`none` when `y`
     is constant and there is an intercept, or all zero without one). Without an intercept
-    they use the uncentred total sum of squares, as R
-    and statsmodels do;
+    they use the uncentred total sum of squares, as R does;
   - `sigma`: the residual standard error; `n`: the number of rows used.
-  It fails when the predictors are collinear, when one is constant (with an intercept), or
+  It fails when the predictors are collinear, when one has a single value and so nothing to compare, or
   when there are no more rows than terms.
 ]
 
@@ -652,6 +656,14 @@ $p = #calc.round(k.p-value, digits: 3)$, n = #k.n.
 #bb.table(fit.summary, digits: 3)
 $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 ```)
+
+#example(```
+// each region compared with the first
+#bb.table(bb.ols(sales, "units", "price", "region").summary, digits: 3)
+```)
+
+A fit slows down with the square of its terms: a column of 100 or more categories can take
+seconds.
 
 #fn("ols-table(..fits, headers: auto, labels: (:), digits: 3,\n  stars: (0.05, 0.01, 0.001), stats: (n: $n$, r2: $R^2$, adj-r2: [Adjusted $R^2$]),\n  note: auto, ..args)")[
   Shows fits from `ols` side by side, as papers do: a column per fit and a row per term, with

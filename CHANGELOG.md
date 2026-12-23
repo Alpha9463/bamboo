@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ols-table` shows several `ols` fits side by side, as papers do: standard errors in brackets, significance stars, the number of rows and R², with headers, term labels, star levels and the note adjustable.
 - `table` takes `labels`, the header text or content for a column, e.g. `labels: (price: [Price (€)], r2: $R^2$)`, without renaming the column.
 - `table` can put a data bar beside its value instead of behind it: `bars: (units: (align: left))`, or `right`, `start` or `end`, with an optional `fill`.
+- `ols` takes text and boolean columns as predictors, with a term for each category but the first, e.g. `ols(plots, "growth", "feed")`; `levels` choose which comes first.
 - An example report, linked from the README: from a messy CSV export to a finished two-page PDF.
 
 ## 0.3.0 - 2026-12-19

@@ -1,7 +1,7 @@
 // A complete report made with bamboo: a messy CSV export in, a finished PDF out. Every result
 // in the text, tables and charts is worked out below from bamboo-trial.csv, which is made up.
 // In your own document, import the package as `#import "@preview/bamboo:<version>" as bb`; the
-// report needs a version newer than 0.3.0, for `ols-table` and the `labels` of `table`.
+// report needs a version newer than 0.3.0, for `ols-table` and text predictors in `ols`, among others.
 #import "/src/lib.typ" as bb
 #import "@preview/lilaq:0.6.0" as lq
 
@@ -36,8 +36,6 @@
     from: bb.first("height"), to: bb.last("height"),
     start: bb.first("date"), end: bb.last("date")),
   bb.mutate(growth: `(to - from) / (end - start).weeks()`),
-  // regressions need numbers, so each feed gets a column that is 1 for its plots
-  bb.mutate(compost: `int(feed == "Compost")`, liquid: `int(feed == "Liquid")`),
 )
 
 // ---- Analysis ----
@@ -50,9 +48,10 @@
 // compost minus liquid feed, in the order of the levels; the text turns it round
 #let feeds = bb.t-test(bb.filter(plots, `feed != "None"`), "growth", by: "feed")
 
-#let feed-only = bb.ols(plots, "growth", "compost", "liquid")
+// each feed is compared with the first of its levels, no feed
+#let feed-only = bb.ols(plots, "growth", "feed")
 #let site-only = bb.ols(plots, "growth", "water", "shade")
-#let full = bb.ols(plots, "growth", "compost", "liquid", "water", "shade")
+#let full = bb.ols(plots, "growth", "feed", "water", "shade")
 
 // ---- Report ----
 
@@ -134,7 +133,7 @@ Which feed is better is not clear: liquid feed was ahead by
 
 The plots also differed in how much water and shade they got. @models compares growth
 explained by feed alone, by growing conditions alone, and by both. With both in the model,
-compost adds #one(full.coef.compost) cm a week and liquid feed #one(full.coef.liquid) cm,
+compost adds #one(full.coef.at("feed: Compost")) cm a week and liquid feed #one(full.coef.at("feed: Liquid")) cm,
 close to the estimates from feed alone. Ten percentage points more shade cost about
 #one(-10 * full.coef.shade) cm a week, and ten litres more water a week added about
 #one(10 * full.coef.water) cm a week. Feed, water and shade together explain
@@ -143,7 +142,7 @@ close to the estimates from feed alone. Ten percentage points more shade cost ab
 #figure(
   bb.ols-table(feed-only, site-only, full, digits: 2,
     headers: ([Feed], [Conditions], [Both]),
-    labels: (intercept: [Constant], compost: [Compost], liquid: [Liquid feed],
+    labels: (intercept: [Constant], "feed: Compost": [Compost], "feed: Liquid": [Liquid feed],
       water: [Water (litres per week)], shade: [Shade (%)]),
     stats: (n: [Plots], r2: $R^2$, adj-r2: [Adjusted $R^2$])),
   caption: [Growth in cm per week, by least squares. Feeds are compared with no feed.],

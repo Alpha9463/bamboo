@@ -294,3 +294,47 @@
 #assert.eq(bb.anova(bb.from-cols((x: (1, 1, 1, 1), g: ("a", "a", "b", "b"))), "x", by: "g").statistic, none)
 #assert(catch(() => bb.anova(bb.from-cols((x: (1e200, 2e200, 3e200, 5e200), g: ("a", "a", "b", "b"))), "x", by: "g")).contains("bamboo.anova: values are too large"))
 #assert(catch(() => bb.corr-test(bb.from-cols((x: (1e200, 2e200, 3e200), y: (1, 2, 4))), "x", "y")).contains("bamboo.corr-test: values are too large"))
+
+// text and boolean predictors: values from NumPy and SciPy with 0/1 columns
+#let ca = bb.from-cols((
+  y: (4.1, 5.0, 6.2, 7.9, 8.1, 3.0, 9.4, 6.6, 5.5, 7.0, 100, 100),
+  x: (1, 2, 3, 4, 5, 1.5, 6, 2.5, 3.5, 4.5, none, 1),
+  f: ("b", "a", "b", "c", "a", "c", "b", "c", "a", "b", "z", none), // "z" is only in a dropped row
+  s: (true, false, true, true, false, false, true, false, true, false, true, true),
+))
+#let used = bb.head(ca, 10)
+#let check(fit, coef, se, p, r2) = {
+  assert.eq(bb.col(fit.summary, "term"), coef.keys())
+  assert.eq(fit.coef.keys(), coef.keys())
+  for (want, col) in ((coef.values(), "estimate"), (se, "std-error"), (p, "p-value")) {
+    for (w, v) in want.zip(bb.col(fit.summary, col), exact: true) { assert(calc.abs(w - v) < 1e-9, message: col + ": " + repr(v)) }
+  }
+  assert(calc.abs(fit.r2 - r2) < 1e-9)
+}
+#let cf = bb.ols(ca, "y", "x", "f")
+#assert.eq(cf.n, 10)
+#check(cf, (intercept: 2.201463414634145, x: 1.1424390243902438, "f: b": 0.33219512195122053, "f: c": 0.5853658536585347),
+  (0.8644494281340629, 0.19642491787975627, 0.6936948980212766, 0.7589873964274718),
+  (0.043686521436962805, 0.0011348913594325918, 0.6489777772572063, 0.46983438675483286), 0.8548445315319961)
+// levels choose the first category; one with no rows gets no term
+#check(bb.ols(bb.levels(used, f: ("q", "c", "a", "b")), "y", "f"), (intercept: 5.833333333333334, "f: a": 0.36666666666666736, "f: b": 0.8416666666666666),
+  (1.2500317456286325, 1.7678118480649267, 1.6536365649346565),
+  (0.0022967784418855127, 0.8415924551846196, 0.6264136558853232), 0.03646445070863691)
+#check(bb.ols(used, "y", "s"), (intercept: 5.94, "s: true": 0.68), (0.9069178573608528, 1.2825755338380662),
+  (0.00017853876665970575, 0.610380588529906), 0.03394409208362714)
+// without an intercept, the first one gets every category
+#check(bb.ols(used, "y", "f", "s", intercept: false), ("f: a": 6.033333333333333, "f: b": 6.3, "f: c": 5.66666666666667, "s: true": 0.5),
+  (1.4426108019580077, 1.6729481628417409, 1.4426108019580077, 1.6073166043647615),
+  (0.005799084133050856, 0.009334591076786004, 0.007729939311019308, 0.7662658760321285), 0.9246257741262877)
+// also when a number comes first: the same fit as `cf`, with the intercept in each category
+#let cn = bb.ols(used, "y", "x", "f", intercept: false).coef
+#assert.eq(cn.keys(), ("x", "f: a", "f: b", "f: c"))
+#for (k, w) in (x: cf.coef.x, "f: a": cf.coef.intercept, "f: b": cf.coef.intercept + cf.coef.at("f: b")) { assert(calc.abs(cn.at(k) - w) < 1e-9) }
+#assert(calc.abs(bb.ols(bb.filter(used, `f == "a"`), "y", "f", intercept: false).coef.at("f: a") - 6.2) < 1e-9) // the mean
+#assert(catch(() => bb.ols(bb.filter(used, `f == "a"`), "y", "f")).contains("predictor \"f\" has only the value \"a\" in the rows used"))
+#assert(catch(() => bb.ols(used, "f", "x")).contains("column \"f\" has type str, but a number column is needed"))
+#assert(catch(() => bb.ols(bb.mutate(used, d: r => datetime(year: 2024, month: 1, day: 1)), "y", "d")).contains("a number, text or boolean column is needed"))
+#assert(catch(() => bb.ols(bb.mutate(used, ..("f: b": r => r.x * r.x)), "y", "f", "f: b")).contains("a term is listed twice"))
+#assert(catch(() => bb.ols(bb.mutate(used, g: "f"), "y", "f", "g")).contains("collinear"))
+#assert(catch(() => bb.ols(bb.mutate(used, id: `str(x)`), "y", "id")).contains("needs more complete rows (10) than terms (10)"))
+#assert(catch(() => bb.ols(bb.mutate(used, m: r => none), "y", "f", "m")).contains("complete rows (0)"))

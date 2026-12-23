@@ -405,13 +405,17 @@
 }
 
 /// Ordinary least squares: `ols(t, "y", "x1", "x2")` fits y = intercept + b1 x1 + b2 x2
-/// on the rows where every value is present. Returns a dictionary:
-/// - coef: the estimates by name, e.g. `fit.coef.x1` (and `fit.coef.intercept`);
+/// on the rows where every value is present. A text or boolean predictor stands for its
+/// categories: each but the first (in `group-by`'s order, so `levels` choose it) gets a term
+/// named like `feed: Compost`, its difference from the first. Without an intercept the first
+/// such predictor gets a term for every category, as in R. Returns a dictionary:
+/// - coef: the estimates by name, e.g. `fit.coef.x1`, `fit.coef.at("feed: Compost")` (and
+///   `fit.coef.intercept`);
 /// - summary: a frame with columns term, estimate, std-error, t-value and p-value
 ///   (two-sided, from Student's t with n − k degrees of freedom);
 /// - r2, adj-r2: the (adjusted) coefficient of determination (`none` for a constant y
 ///   when there is an intercept, or a y of all zeros without one);
-///   without an intercept they use the uncentred total sum of squares, as R and statsmodels do;
+///   without an intercept they use the uncentred total sum of squares, as R does;
 /// - sigma: the residual standard error; n: the rows used.
 #let ols(t, y, ..xs, intercept: true) = {
   expect-frame("ols", t)
@@ -422,28 +426,55 @@
   expect-columns("ols", t, (y,) + xs)
   if y in xs { fail("ols", "a column is listed twice") }
   expect-unique("ols", xs)
-  expect-numeric("ols", t, (y,) + xs)
+  expect-numeric("ols", t, (y,))
+  let is-cat = xs.map(n => t.schema.at(n) in (str, bool) and not all-missing(t.cols.at(n)))
+  for (n, cat) in xs.zip(is-cat) {
+    if not cat and t.schema.at(n) not in numeric and not all-missing(t.cols.at(n)) { fail("ols", "predictor " + repr(n) + " has type " + repr(t.schema.at(n)) + ", but a number, text or boolean column is needed") }
+  }
   if "intercept" in xs and intercept { fail("ols", "a predictor named \"intercept\" clashes with the intercept term") }
 
   // the complete rows, column by column (loops, not per-row closures: see CONTRIBUTING.md)
   let ycol = floats("ols", y, t.cols.at(y))
-  let xcols = xs.map(n => floats("ols", n, t.cols.at(n)))
+  let xcols = xs.zip(is-cat).map(((n, cat)) => if cat { t.cols.at(n) } else { floats("ols", n, t.cols.at(n)) })
   let keep = ()
   for (i, row) in array.zip(ycol, ..xcols).enumerate() { if none not in row { keep.push(i) } }
   let gather(c) = { let o = (); for i in keep { o.push(c.at(i)) }; o }
   let (yv, xv) = (gather(ycol), xcols.map(gather))
   let n = keep.len()
-  let p = xs.len()
+  // the categories of each text or boolean predictor that get a term (none for a number)
+  let cats = ()
+  let every = not intercept // whether the next one gets a term for its first category too
+  for (j, name) in xs.enumerate() {
+    if not is-cat.at(j) { cats.push(none); continue }
+    let seen = xv.at(j).dedup()
+    let all = if name in t.levels { t.levels.at(name).filter(l => l in seen) } else { seen.sorted() }
+    if all.len() == 1 and not every { fail("ols", "predictor " + repr(name) + " has only the value " + repr(all.first()) + " in the rows used, so there is nothing to compare") }
+    cats.push(if every { all } else { all.slice(calc.min(1, all.len())) })
+    every = false
+  }
+  let p = cats.map(c => if c == none { 1 } else { c.len() }).sum()
   let k = p + if intercept { 1 } else { 0 }
   if n <= k { fail("ols", "needs more complete rows (" + str(n) + ") than terms (" + str(k) + ")") }
   // checked exactly, for the same reason as in `pearson`
   let constant(vs) = calc.min(..vs) == calc.max(..vs)
   if intercept {
     for (j, name) in xs.enumerate() {
-      if constant(xv.at(j)) { fail("ols", "predictor " + repr(name) + " is constant, so it can't be told apart from the intercept") }
+      if not is-cat.at(j) and constant(xv.at(j)) { fail("ols", "predictor " + repr(name) + " is constant, so it can't be told apart from the intercept") }
     }
   }
   let y-constant = constant(yv)
+  // one column of numbers per term: a category's is 1 in its rows and 0 elsewhere
+  let terms = ()
+  let columns = ()
+  for (name, (c, v)) in xs.zip(cats.zip(xv)) {
+    if c == none { terms.push(name); columns.push(v); continue }
+    for k in c {
+      terms.push(name + ": " + label-of(k))
+      columns.push(v.map(u => if u == k { 1.0 } else { 0.0 }))
+    }
+  }
+  xv = columns
+  expect-unique("ols", terms, what: "a term")
 
   // With an intercept, centre y and the predictors first: the same fit, but far
   // better conditioned when values sit far from zero (years, timestamps).
@@ -453,7 +484,10 @@
   let dot(a, b) = { let s = 0.0; for (u, v) in a.zip(b) { s += u * v }; s }
   let dy = centre(yv, ybar)
   let dx = xv.zip(xbar).map(((c, m)) => centre(c, m))
-  let xtx = dx.map(a => dx.map(b => dot(a, b)))
+  // symmetric, so only one half is worked out
+  // shortcut: rows × terms² steps, seconds from about 100 categories; count per category if that matters
+  let half = dx.enumerate().map(((i, a)) => dx.slice(0, i + 1).map(b => dot(a, b)))
+  let xtx = range(p).map(i => range(p).map(j => if j <= i { half.at(i).at(j) } else { half.at(j).at(i) }))
   let xty = dx.map(c => dot(c, dy))
   if range(p).any(j => xtx.at(j).at(j) == float.inf) { fail("ols", "values are too large to fit (their squares overflow)") }
   let sol = solve(xtx, xty)
@@ -472,12 +506,11 @@
   if (rss, tss).any(v => v != v or v == float.inf) { fail("ols", "values are too large to fit (their squares overflow)") }
   let sigma2 = rss / (n - k)
   let se = range(p).map(j => calc.sqrt(calc.max(0.0, sigma2 * sol.inverse.at(j).at(j))))
-  let terms = xs
   let est = beta
   if intercept {
     // var(b0) = σ²(1/n + x̄ᵀ S⁻¹ x̄)
     let q = range(p).map(a => range(p).map(b => xbar.at(a) * sol.inverse.at(a).at(b) * xbar.at(b)).sum()).sum()
-    terms = ("intercept",) + xs
+    terms = ("intercept",) + terms
     est = (b0,) + beta
     se = (calc.sqrt(calc.max(0.0, sigma2 * (1 / n + q))),) + se
   }
