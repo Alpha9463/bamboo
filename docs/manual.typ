@@ -714,7 +714,10 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
     scaled to the column's largest absolute value over all rows: `("units",)`, or with a
     fill, `(units: green.lighten(60%))`. Negative values get a red bar. `bar-width` is the
     longest bar. Bars line up whatever the column's alignment (`align: left` or `center`
-    work too); a value wider than `bar-width` runs past its bar.
+    work too); a value wider than `bar-width` runs past its bar. To put the value beside the
+    bar instead of on it, give the bar's side: `(units: (align: left))`, or with a fill,
+    `(units: (align: left, fill: green))`. `align` can be `left`, `right`, `start`, `end` or
+    `auto` (the default, behind the value).
   - `sparklines`: new columns, after the others, each a small line chart of a row's values
     in the columns named, e.g. `(trend: ("Q1", "Q2", "Q3", "Q4"))` after a `pivot`.
   - `scale`: number columns whose cells are shaded by value, as a spreadsheet's colour
@@ -758,7 +761,7 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
   bb.pivot("region", columns: "quarter", value: bb.sum("units"), fill: 0),
   bb.mutate(year: bb.row-sum("Q1", "Q2", "Q3", "Q4")),
 )
-#bb.table(quarterly, bars: ("year",),
+#bb.table(quarterly, bars: (year: (align: left)),
   sparklines: (trend: ("Q1", "Q2", "Q3", "Q4")))
 ```)
 

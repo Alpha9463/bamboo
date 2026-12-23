@@ -178,6 +178,29 @@
   })
 }))
 
+// What a column with bars beside its values shows without a bar (a missing value, a total),
+// in the room the values get, so that it lines up with them.
+#let in-slot(values, body) = context box(width: calc.max(measure(values).width, measure(body).width), {
+  set par(first-line-indent: 0pt)
+  align(right, body)
+})
+
+// A value with its bar beside it: the bar at `side` of a `width`-wide slot, the value on the
+// other side. `values` is all the column's, stacked to measure the widest, so each cell keeps
+// the same room for its value and the bars share a start and a scale. `reserve` as in
+// `bar-cell`.
+#let bar-beside(body, frac, fill, width, side: left, values: [], reserve: 0pt) = box(layout(size => {
+  let room = calc.max(0pt, size.width - reserve.to-absolute())
+  let gap = 0.5em.to-absolute()
+  let value-width = calc.min(room, measure(values).width)
+  let width = calc.min(width.to-absolute(), calc.max(0pt, room - gap - value-width))
+  box(width: calc.min(room, width + gap + value-width), {
+    set par(first-line-indent: 0pt) // an indent would push the value onto its bar
+    place(horizon + side, box(width: width, align(side, box(width: frac * width, height: 0.8em, fill: fill))))
+    align(side.inv(), box(width: value-width, align(right, body)))
+  })
+}))
+
 // Icons for `table(icons: ...)`, drawn rather than typed so they don't depend on the font.
 #let icon-size = 0.6em
 #let tri(points, fill) = box(baseline: -0.05em, polygon(fill: fill, stroke: none, ..points))
@@ -222,7 +245,9 @@
 /// - bars: number columns to draw a bar behind each value in, scaled to the column's largest
 ///   absolute value: `("units",)`, or with a fill, `(units: green.lighten(60%))`. Negative
 ///   values get a red bar. `bar-width` is the longest bar (default 2.5cm); bars follow the
-///   column's alignment, so they line up when it is left, centred or right.
+///   column's alignment, so they line up when it is left, centred or right. With an `align`,
+///   `(units: (align: left, fill: green))`, the bar is on that side of the value (`left`,
+///   `right`, `start` or `end`), not behind it; `auto`, the default, draws it behind the value.
 /// - sparklines: new columns, shown last, each a small line chart of a row's values in the
 ///   columns named, e.g. `(trend: ("Q1", "Q2", "Q3", "Q4"))` after a `pivot`.
 /// - scale: number columns whose cells are shaded by value, as a heatmap: `("Q1", "Q2")`, or
@@ -289,17 +314,22 @@
   if type(bars) != dictionary { fail("table", "bars must name number columns, e.g. bars: (\"units\",) or bars: (units: green.lighten(60%))") }
   expect-columns("table", t, bars.keys())
   if not positive-length(bar-width) { fail("table", "bar-width must be a positive length, e.g. 3cm") }
-  // each bar column's fill and the largest absolute value it is scaled to
+  // each bar column's fill, side and the largest absolute value it is scaled to
   let bar-of = (:)
-  for (name, fill) in bars {
+  for (name, spec) in bars {
     if name == group { fail("table", "the group column isn't shown, so it can't have bars") }
     if t.schema.at(name) not in numeric and t.cols.at(name).any(v => v != none) { fail("table", "bars need a number column, but " + repr(name) + " has type " + repr(t.schema.at(name))) }
+    let (fill, side) = if type(spec) == dictionary {
+      for k in spec.keys() { if k not in ("fill", "align") { fail("table", "bars for " + repr(name) + " can set fill and align, found " + repr(k)) } }
+      (spec.at("fill", default: auto), spec.at("align", default: auto))
+    } else { (spec, auto) }
+    if side not in (auto, left, right, start, end) { fail("table", "the bar align for " + repr(name) + " must be left, right, start, end or auto, found " + repr(side)) }
     if fill != auto and type(fill) not in (color, gradient, tiling) { fail("table", "the bar fill for " + repr(name) + " must be a color such as green.lighten(60%), or auto") }
     let top = 0
     // floats, so the smallest int's absolute value doesn't overflow
     for v in t.cols.at(name) { if v != none { let a = calc.abs(float(v)); if a != float.inf and a > top { top = a } } }
     // see-through fills keep the value readable on light and dark pages
-    bar-of.insert(name, (fill: if fill == auto { rgb("#3a6ea5").transparentize(60%) } else { fill }, top: top))
+    bar-of.insert(name, (fill: if fill == auto { rgb("#3a6ea5").transparentize(60%) } else { fill }, side: side, top: top))
   }
   if type(sparklines) != dictionary { fail("table", "sparklines must be a dictionary of new column to the columns it draws, e.g. (trend: (\"Q1\", \"Q2\", \"Q3\"))") }
   for (name, cols) in sparklines {
@@ -405,6 +435,12 @@
   let fmts = names.map(fmt-of)
   let fills = names.map(n => highlight.at(n, default: none))
 
+  // the shown values of the columns with bars beside them, to keep room for the widest
+  let beside = (:)
+  for (n, f) in names.zip(fmts) {
+    if n in bar-of and bar-of.at(n).side != auto { beside.insert(n, stack(..t.cols.at(n).slice(0, shown).filter(v => v != none).map(v => [#f(v)]))) }
+  }
+
   // a summary row's aggregations, checked: `what` is "total" or "subtotal"
   let check-summary(what, spec) = {
     if type(spec) != dictionary { fail("table", what + "s must be a dictionary of column name to aggregation, e.g. (units: bamboo.sum(\"units\"))") }
@@ -426,10 +462,11 @@
         let v = (a.reduce)(inputs.at(n))
         // `digits` also applies to a float total, such as a mean, in an int column
         let f = if n not in format and digits != none and type(v) == float { float-value } else { f }
-        [#f(v)]
-      } else if n == names.first() { if a != none { a } else { label } } else { [] })
+        let c = strong[#f(v)]
+        if n in beside { in-slot(beside.at(n), c) } else { c }
+      } else { strong(if n != names.first() { [] } else if a != none { a } else { label }) })
     }
-    cells.map(c => std.table.cell(strong(c))) + spark-names.map(_ => [])
+    cells.map(c => std.table.cell(c)) + spark-names.map(_ => [])
   }
   let total-row = if totals == none { () } else {
     check-summary("total", totals)
@@ -544,8 +581,9 @@
       let b = bar-of.at(n, default: none)
       let ic = icon-of.at(n, default: none)
       let shown-v = if b != none and finite-v {
-        bar-cell([#f(v)], if b.top == 0 { 0 } else { calc.abs(float(v)) / b.top }, if v < 0 { red.transparentize(55%) } else { b.fill }, bar-width, reserve: if ic != none { icon-room } else { 0pt })
-      } else { [#f(v)] }
+        let draw = if b.side == auto { bar-cell } else { bar-beside.with(side: b.side, values: beside.at(n)) }
+        draw([#f(v)], if b.top == 0 { 0 } else { calc.abs(float(v)) / b.top }, if v < 0 { red.transparentize(55%) } else { b.fill }, bar-width, reserve: if ic != none { icon-room } else { 0pt })
+      } else if n in beside { in-slot(beside.at(n), [#f(v)]) } else { [#f(v)] }
       if ic != none and finite-v {
         let icon = if ic.kind == "arrows" { if v > 0 { "up" } else if v < 0 { "down" } else { "flat" } }
           else {
@@ -567,7 +605,7 @@
   }
   let more = if shown < t.n { (std.table.cell(colspan: width)[… #(t.n - shown) more rows],) } else { () }
   std.table(
-    ..((columns: width, align: names.map(n => if t.schema.at(n) in numeric { right } else { left }) + spark-names.map(_ => horizon)) + args.named()),
+    ..((columns: width, align: names.map(n => if n in beside { bar-of.at(n).side.inv() } else if t.schema.at(n) in numeric { right } else { left }) + spark-names.map(_ => horizon)) + args.named()),
     std.table.header(..header),
     ..body,
     ..more,

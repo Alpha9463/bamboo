@@ -153,6 +153,43 @@
 ]
 #bb.table(bb.from-cols((v: (10, 50))), bars: ("v",), columns: (1.5cm,), align: right, format: (v: x => if x == 50 [a rather wide label for fifty] else [#x]))
 
+// bars beside their values
+#let side(a, ..args) = bb.table(bt, bars: (units: (align: a, fill: green)), ..args)
+#assert.eq(side(auto), bb.table(bt, bars: (units: green)))
+#assert.eq(bb.table(bt, bars: (units: (:))), bb.table(bt, bars: ("units",)))
+#assert.eq(side(left).align.at(1), right) // the header and totals stay with the values
+#assert.eq(side(right).align.at(1), left)
+#assert.eq(side(start).align.at(1), end)
+#context {
+  // beside, a column is wider by the widest value and the gap; both sides take the same room
+  let extra = measure(side(left)).width - measure(side(auto)).width
+  assert(calc.abs(extra - measure[−20].width - 0.5em.to-absolute()) < 0.01pt, message: repr(extra))
+  assert(calc.abs(measure(side(right)).width - measure(side(left)).width) < 0.01pt)
+}
+// with the bar on the right, a missing value and a total end where the values do, and an
+// indent doesn't move values onto their bars; the marks are drawn at each value's end
+#[
+  #set par(first-line-indent: (amount: 2em, all: true))
+  #let mark(v) = [#if v == none [–] else [#v]#box[#metadata(none)<value-end>]]
+  #bb.table(bb.from-cols((v: (120.0, -20.0, none, float.inf, 1000.0))), bars: (v: (align: right)), format: (v: mark), totals: (v: bb.min("v")))
+]
+#context {
+  let ends = query(<value-end>).map(m => m.location().position().x)
+  assert.eq(ends.len(), 6)
+  assert(ends.all(x => calc.abs(x - ends.first()) < 0.01pt), message: repr(ends))
+  // no indent: the values end one value's width (and the cell's inset) into the table
+  assert(calc.abs(ends.first() - here().position().x - measure[1000].width - 5pt) < 0.01pt, message: repr(ends))
+}
+#side(left, icons: (units: "arrows"), totals: (units: bb.sum("units")))
+#side(right, columns: (1cm, 1.5cm, 1cm, 1cm, 1cm)) // narrow: the bars shrink
+#side(left, columns: (1cm, 0.5cm, 1cm, 1cm, 1cm))
+#side(left, max-rows: 0)
+#[#set text(lang: "ar"); #side(start)]
+#assert(catch(() => side(center)).contains("must be left, right, start, end or auto, found center"))
+#assert(catch(() => side("left")).contains("must be left, right, start, end or auto"))
+#assert(catch(() => bb.table(bt, bars: (units: (color: red)))).contains("can set fill and align, found \"color\""))
+#assert(catch(() => bb.table(bt, bars: (units: (fill: 5)))).contains("must be a color"))
+
 // accounting formats
 #assert.eq(nf(bb.number(thousands: ",", negative: "parens"), -1234.5), "(1,234.5)")
 #assert.eq(nf(bb.number(prefix: "$", digits: 2, negative: "parens"), -5), "($5.00)")

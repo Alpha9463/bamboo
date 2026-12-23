@@ -123,7 +123,7 @@ Which feed is better is not clear: liquid feed was ahead by
 #one(-feeds.ci-low) (#p-value(feeds.p-value)).
 
 #figure(
-  bb.table(by-feed, digits: 1, bars: (mean: green.transparentize(65%)),
+  bb.table(by-feed, digits: 1, bars: (mean: (align: left, fill: green.transparentize(65%))),
     labels: (feed: [Feed], plots: [Plots], mean: [Mean], sd: [SD], low: [from], high: [to]),
     header-groups: ("Growth (cm per week)": ("mean", "sd"), "95% CI": ("low", "high")),
     stroke: (x: none, y: 0.5pt + luma(190))),
