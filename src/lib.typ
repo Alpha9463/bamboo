@@ -6,5 +6,5 @@
 #import "window.typ": cumsum, cummin, cummax, cumprod, row-number, lag, lead, diff, pct-change, rank, rolling, ewm, fill-forward, fill-backward, interpolate, clip, cut, qcut, period, each, row-sum, row-mean, share, zscore, rescale, rebase
 #import "formula.typ": expr
 #import "agg.typ": count, sum, mean, weighted-mean, median, mode, quantile, var, sd, se, iqr, skew, kurtosis, ci-low, ci-high, cagr, min, max, n-unique, first, last, agg
-#import "output.typ": table, ols-table, number, percent, sparkline
+#import "output.typ": table, ols-table, number, percent, p-value, sparkline
 #import "stats.typ": describe, corr, cov, ols, t-test, chisq-test, anova, corr-test, hist, box-stats

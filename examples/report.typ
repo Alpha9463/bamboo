@@ -57,7 +57,6 @@
 
 #let one = bb.number(digits: 1)
 #let two = bb.number(digits: 2)
-#let p-value(p) = if p < 0.001 { $p < 0.001$ } else { $p = #calc.round(p, digits: 3)$ }
 
 #let green = rgb("#2f6f3e")
 #let colours = (None: luma(130), Compost: rgb("#b7791f"), Liquid: green)
@@ -116,10 +115,10 @@ between its first and last height, divided by the weeks between them.
 ) <charts>
 
 Fed plots pulled ahead steadily (@charts). Growth differs between the three treatments
-(@growth; #box($F(#differ.df-between, #differ.df-within) = #two(differ.statistic)$), #p-value(differ.p-value)).
+(@growth; #box($F(#differ.df-between, #differ.df-within) = #two(differ.statistic)$), #bb.p-value(differ.p-value)).
 Which feed is better is not clear: liquid feed was ahead by
 #one(-feeds.estimate) cm a week, with a 95% confidence interval from #one(-feeds.ci-high) to
-#one(-feeds.ci-low) (#p-value(feeds.p-value)).
+#one(-feeds.ci-low) (#bb.p-value(feeds.p-value)).
 
 #figure(
   bb.table(by-feed, digits: 1, bars: (mean: (align: left, fill: green.transparentize(65%))),

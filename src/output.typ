@@ -90,6 +90,37 @@
   }
 }
 
+/// A p-value as papers write it, never as 0.000: `p-value(0.188)` for running text gives
+/// _p_ = 0.188, and _p_ < 0.001 below what `digits` (1 to 14, default 3) can show, or
+/// _p_ > 0.999 for one below 1 that would round to it. Without a value, a
+/// `format` function for a table column, which leaves out the _p_: 0.188 or <0.001.
+/// `decimal` is the point. A missing p-value shows as "–".
+#let p-value(..args, digits: 3, decimal: ".") = {
+  let fail = fail.with("p-value")
+  if args.named().len() > 0 { fail("unexpected argument " + repr(args.named().keys().first())) }
+  if args.pos().len() > 1 { fail("expected one p-value, found " + str(args.pos().len())) }
+  if type(digits) != int or digits < 1 or digits > 14 { fail("digits must be a whole number from 1 to 14") }
+  if type(decimal) != str { fail("decimal must be text, e.g. \",\"") }
+  // the relation and the number, or none for a missing value
+  let parts(p) = {
+    if p == none { return none }
+    if type(p) not in numeric { fail("expected a number, found " + type-name(p)) }
+    if p != p or p < 0 or p > 1 { fail("a p-value is between 0 and 1, found " + repr(p)) }
+    let least = calc.pow(10.0, -digits)
+    let most = fixed(1 - least, digits)
+    let (rel, s) = if p < least { ("<", fixed(least, digits)) }
+      else if p < 1 and fixed(p, digits) == fixed(1, digits) { (">", most) }
+      else { ("=", fixed(p, digits)) }
+    (rel, s.replace(".", decimal))
+  }
+  if args.pos().len() == 0 {
+    return p => { let r = parts(p); if r == none { [–] } else { [#(if r.at(0) == "=" { "" } else { r.at(0) } + r.at(1))] } }
+  }
+  let r = parts(args.pos().first())
+  // boxed, so no line breaks after the sign
+  if r == none { [–] } else { box($p #(("<": sym.lt, ">": sym.gt, "=": sym.eq).at(r.at(0))) #r.at(1)$) }
+}
+
 #let show-value(v) = if v == none { [–] } else if type(v) == datetime { v.display() } else if type(v) == bool { if v [true] else [false] } else { [#v] }
 
 // A length above zero, such as 2cm or 1em (`.abs` alone is 0pt for 1em).
@@ -287,7 +318,7 @@
   expect-columns("table", t, format.keys())
   for (name, f) in format {
     if type(f) != function { fail("table", "format for " + repr(name) + " must be a function, found " + type-name(f)) }
-    for (k, maker) in (("number", number), ("percent", percent)) {
+    for (k, maker) in (("number", number), ("percent", percent), ("p-value", p-value)) {
       if f == maker { fail("table", "format for " + repr(name) + " is bamboo." + k + " itself; call it to make a format, e.g. " + k + "() or " + k + "(digits: 2)") }
     }
   }

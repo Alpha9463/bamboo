@@ -614,21 +614,21 @@ $infinity$ and $-infinity$) is missing:
 #let r = bb.t-test(north-south, "units", by: "region")
 #r.groups.join(" − "): #calc.round(r.estimate, digits: 1) units per order,
 95% CI #calc.round(r.ci-low, digits: 1) to #calc.round(r.ci-high, digits: 1),
-$p = #calc.round(r.p-value, digits: 3)$.
+#bb.p-value(r.p-value).
 
 #let c = bb.chisq-test(sales, "region", "product")
 Region and product: $chi^2 = #calc.round(c.statistic, digits: 2)$,
-df = #c.df, $p = #calc.round(c.p-value, digits: 3)$.
+df = #c.df, #bb.p-value(c.p-value).
 
 #let a = bb.anova(sales, "units", by: "region")
 #let f = calc.round(a.statistic, digits: 2)
 Units by region: $F(#a.df-between, #a.df-within) = #f$,
-$p = #calc.round(a.p-value, digits: 4)$.
+#bb.p-value(a.p-value).
 
 #let k = bb.corr-test(sales, "price", "units")
 Price and units: $r = #calc.round(k.estimate, digits: 2)$ (95% CI
 #calc.round(k.ci-low, digits: 2) to #calc.round(k.ci-high, digits: 2)),
-$p = #calc.round(k.p-value, digits: 3)$, n = #k.n.
+#bb.p-value(k.p-value), n = #k.n.
 ```)
 
 #fn("ols(t, y, ..xs, intercept: true)")[
@@ -659,7 +659,8 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 
 #example(```
 // each region compared with the first
-#bb.table(bb.ols(sales, "units", "price", "region").summary, digits: 3)
+#bb.table(bb.ols(sales, "units", "price", "region").summary, digits: 3,
+  format: (p-value: bb.p-value()))
 ```)
 
 A fit slows down with the square of its terms: a column of 100 or more categories can take
@@ -825,6 +826,14 @@ seconds.
   A function for `format` that shows fractions as percentages: `0.256` as `26%`, or `25.6%`
   with `digits: 1`. Unlike for `number`, `digits` can't be `none`; `negative` and
   `negative-fill` are as for `number`.
+]
+
+#fn("p-value(p, digits: 3, decimal: \".\")\np-value(digits: 3, decimal: \".\")")[
+  A p-value as papers write it. In running text, `bb.p-value(0.188)` gives #bb.p-value(0.188)
+  and `bb.p-value(0.00002)` gives #bb.p-value(0.00002), kept on one line. Without a value it
+  is a function for `format`, whose cells leave out the _p_: `0.188` or `<0.001`. A value too
+  small for `digits` decimals shows as below the smallest they can show, and one that would
+  round to 1 as above the largest, such as `>0.999`. `digits` can be 1 to 14. A missing p-value shows as `–`.
 ]
 
 #example(```

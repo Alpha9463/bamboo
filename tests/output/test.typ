@@ -190,6 +190,30 @@
 #assert(catch(() => bb.table(bt, bars: (units: (color: red)))).contains("can set fill and align, found \"color\""))
 #assert(catch(() => bb.table(bt, bars: (units: (fill: 5)))).contains("must be a color"))
 
+// p-values: a table format, and in running text with the p
+#for (p, s) in ((0.188, "0.188"), (0.0496, "0.050"), (0.001, "0.001"), (0.00099999, "<0.001"), (0, "<0.001"), (1, "1.000"), (0.9999, ">0.999"), (0.9994, "0.999"), (none, "–")) {
+  assert.eq(nf(bb.p-value(), p), s)
+}
+#assert.eq(nf(bb.p-value(digits: 2, decimal: ","), 0.004), "<0,01")
+#assert.eq(nf(bb.p-value(digits: 1), 0.97), ">0.9")
+#assert.eq(bb.p-value(0.188), box($p #sym.eq #"0.188"$))
+#assert.eq(bb.p-value(1e-9, digits: 4), box($p #sym.lt #"0.0001"$))
+#assert.eq(bb.p-value(0.9999, decimal: ","), box($p #sym.gt #"0,999"$))
+#assert.eq(nf(bb.p-value(digits: 14), 0.12345678901234), "0.12345678901234")
+#assert.eq(bb.p-value(none), [–])
+#bb.p-value(0.03) #bb.p-value(0.0003) #bb.table(bb.from-cols((p: (0.5, 1e-5, none))), format: (p: bb.p-value()))
+#assert(catch(() => bb.p-value(1.2)).contains("between 0 and 1, found 1.2"))
+#assert(catch(() => bb.p-value(-0.1)).contains("between 0 and 1"))
+#assert(catch(() => bb.p-value(float.nan)).contains("between 0 and 1"))
+#assert(catch(() => bb.p-value("a")).contains("expected a number, found str"))
+#assert(catch(() => bb.p-value(0.1, 0.2)).contains("expected one p-value"))
+#assert(catch(() => bb.p-value(float.inf)).contains("between 0 and 1"))
+#assert(catch(() => bb.p-value(digits: 0)).contains("digits must be"))
+#assert(catch(() => bb.p-value(digits: 15)).contains("from 1 to 14"))
+#assert(catch(() => bb.p-value(decimal: 1)).contains("decimal must be text"))
+#assert(catch(() => bb.p-value(digit: 2)).contains("unexpected argument"))
+#assert(catch(() => bb.table(bb.from-cols((p: (0.5,))), format: (p: bb.p-value))).contains("call it to make a format"))
+
 // accounting formats
 #assert.eq(nf(bb.number(thousands: ",", negative: "parens"), -1234.5), "(1,234.5)")
 #assert.eq(nf(bb.number(prefix: "$", digits: 2, negative: "parens"), -5), "($5.00)")
