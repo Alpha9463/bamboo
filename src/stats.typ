@@ -219,7 +219,37 @@
 #let sample-of(fn, col, group, values) = {
   let p = present(floats(fn, col, values))
   if p.len() < 2 { fail(fn, "needs at least two values in " + repr(col) + if group != none { " of group " + repr(group) } else { "" }) }
-  (m: mean-of(p), v: variance-of(p), n: p.len())
+  let v = variance-of(p)
+  if v != v or v == float.inf { fail(fn, "values are too large to compare (their squares overflow)") }
+  (m: mean-of(p), v: v, n: p.len())
+}
+
+#let expect-level(fn, level) = if type(level) not in numeric or not (level > 0 and level < 1) { fail(fn, "level must be a number between 0 and 1, e.g. 0.95") }
+
+// A t statistic, its p-value and a confidence interval, from an estimate's distance `est`
+// from `mu` and its standard error.
+#let t-result(est, se, df, mu, level) = {
+  let stat = if se == 0 { none } else { est / se }
+  let half = if se == 0 { 0.0 } else { t-quantile(1 - level, df) * se }
+  let center = est + mu // the mean, or the difference of means
+  (
+    statistic: stat,
+    df: df,
+    p-value: if stat == none { none } else { t-p-value(stat, df) },
+    estimate: center,
+    ci-low: center - half,
+    ci-high: center + half,
+  )
+}
+
+// The standard error and degrees of freedom of the difference of two samples' means, without
+// assuming equal variances (Welch).
+#let welch(a, b) = {
+  let (qa, qb) = (a.v / a.n, b.v / b.n)
+  let q = qa + qb
+  // from each one's share of q, as squares of q itself could overflow or vanish
+  let df = if q == 0 { a.n + b.n - 2 } else { 1 / (calc.pow(qa / q, 2) / (a.n - 1) + calc.pow(qb / q, 2) / (b.n - 1)) }
+  (calc.sqrt(q), df)
 }
 
 /// Student's t-test of a number column's mean, as a dictionary with `statistic`, `df`,
@@ -237,7 +267,7 @@
   expect-numeric("t-test", t, (col,))
   if type(mu) not in numeric or mu != mu { fail("t-test", "mu must be a number") }
   if type(equal-var) != bool { fail("t-test", "equal-var must be true or false") }
-  if type(level) not in numeric or not (level > 0 and level < 1) { fail("t-test", "level must be a number between 0 and 1, e.g. 0.95") }
+  expect-level("t-test", level)
   let (est, se, df, groups) = if by == none {
     let (m, v, n) = sample-of("t-test", col, none, t.cols.at(col))
     (m - mu, calc.sqrt(v / n), n - 1, none)
@@ -252,24 +282,10 @@
     let (se, df) = if equal-var {
       let pooled = ((a.n - 1) * a.v + (b.n - 1) * b.v) / (a.n + b.n - 2)
       (calc.sqrt(pooled * (1 / a.n + 1 / b.n)), a.n + b.n - 2)
-    } else {
-      let (qa, qb) = (a.v / a.n, b.v / b.n)
-      let denom = qa * qa / (a.n - 1) + qb * qb / (b.n - 1)
-      (calc.sqrt(qa + qb), if denom == 0 { a.n + b.n - 2 } else { (qa + qb) * (qa + qb) / denom })
-    }
+    } else { welch(a, b) }
     (a.m - b.m - mu, se, df, (k1, k2))
   }
-  let stat = if se == 0 { none } else { est / se }
-  let half = if se == 0 { 0.0 } else { t-quantile(1 - level, df) * se }
-  let center = est + mu // the mean, or the difference of means
-  let out = (
-    statistic: stat,
-    df: df,
-    p-value: if stat == none { none } else { t-p-value(stat, df) },
-    estimate: center,
-    ci-low: center - half,
-    ci-high: center + half,
-  )
+  let out = t-result(est, se, df, mu, level)
   if groups != none { out.insert("groups", groups) }
   out
 }
@@ -316,6 +332,57 @@
   )
 }
 
+/// Which groups of `by` differ in a number column's mean, e.g. after an `anova`: a t-test of
+/// every pair, as a frame with columns `group-1`, `group-2`, `estimate` (the first group's
+/// mean minus the second's), `ci-low`, `ci-high`, `statistic`, `df` and `p-value`. Rows with a
+/// missing group or value are left out, and so are groups with no values; the others need two.
+/// - adjust: how p-values allow for the number of comparisons: `"holm"` (the default),
+///   `"bonferroni"` (stricter), or `none`. Unless it is `none`, the intervals are
+///   Bonferroni's, which hold together at `level`.
+/// - equal-var: `false` for Welch's tests, `true` to pool the variance of all the groups, as
+///   `anova` does.
+#let pairwise(t, col, by: none, adjust: "holm", equal-var: false, level: 0.95) = {
+  expect-frame("pairwise", t)
+  expect-columns("pairwise", t, (col,))
+  expect-numeric("pairwise", t, (col,))
+  if type(by) != str { fail("pairwise", "by must name the column whose groups are compared, e.g. by: \"region\"") }
+  expect-columns("pairwise", t, (by,))
+  if adjust not in ("holm", "bonferroni", none) { fail("pairwise", "adjust must be \"holm\", \"bonferroni\" or none, found " + repr(adjust)) }
+  if type(equal-var) != bool { fail("pairwise", "equal-var must be true or false") }
+  expect-level("pairwise", level)
+  let groups = split(t, by).filter(((k, f)) => k != none and not all-missing(f.cols.at(col)))
+    .map(((k, f)) => (k, sample-of("pairwise", col, k, f.cols.at(col))))
+  let kn = groups.len()
+  if kn < 2 { fail("pairwise", "needs at least two groups with values in " + repr(col) + ", but " + repr(by) + " has " + str(kn)) }
+  let within = groups.map(((_, s)) => s.n - 1).sum()
+  let pooled = groups.map(((_, s)) => (s.n - 1) * s.v).sum() / within
+  let m = calc.quo(kn * (kn - 1), 2)
+  let ci-level = if adjust == none { level } else { 1 - (1 - level) / m }
+
+  let cols = (group-1: (), group-2: (), estimate: (), ci-low: (), ci-high: (), statistic: (), df: (), p-value: ())
+  for (i, (k1, a)) in groups.enumerate() {
+    for (k2, b) in groups.slice(i + 1) {
+      let (se, df) = if equal-var { (calc.sqrt(pooled * (1 / a.n + 1 / b.n)), within) } else { welch(a, b) }
+      let row = (group-1: k1, group-2: k2) + t-result(a.m - b.m, se, float(df), 0, ci-level)
+      for c in cols.keys() { cols.at(c).push(row.at(c)) }
+    }
+  }
+  if adjust == "bonferroni" { cols.p-value = cols.p-value.map(p => if p == none { p } else { calc.min(1.0, m * p) }) }
+  if adjust == "holm" {
+    // the smallest p-value times m, the next times m − 1, …, never below the one before
+    let most = 0.0
+    let order = cols.p-value.enumerate().filter(((_, p)) => p != none).sorted(key: ((_, p)) => p)
+    for (rank, (i, p)) in order.enumerate() {
+      most = calc.max(most, calc.min(1.0, (m - rank) * p))
+      cols.p-value.at(i) = most
+    }
+  }
+  let out = build("pairwise", cols, m)
+  for c in ("estimate", "ci-low", "ci-high", "statistic", "df", "p-value") { out.schema.insert(c, float) }
+  if by in t.levels { for c in ("group-1", "group-2") { out.levels.insert(c, t.levels.at(by)) } }
+  out
+}
+
 /// Whether two number columns are correlated, over the rows where both are present, as a
 /// dictionary with `estimate` (the correlation), `statistic` (t), `df` (n − 2), `p-value`
 /// (two-sided) and `n`, as SciPy's `pearsonr` and `spearmanr`. For Pearson's correlation it
@@ -327,7 +394,7 @@
   expect-columns("corr-test", t, (x, y))
   expect-numeric("corr-test", t, (x, y))
   if method not in ("pearson", "spearman") { fail("corr-test", "method must be \"pearson\" or \"spearman\", found " + repr(method)) }
-  if type(level) not in numeric or not (level > 0 and level < 1) { fail("corr-test", "level must be a number between 0 and 1, e.g. 0.95") }
+  expect-level("corr-test", level)
   let (a, b) = ((), ())
   for (u, v) in floats("corr-test", x, t.cols.at(x)).zip(floats("corr-test", y, t.cols.at(y))) {
     if u != none and v != none { a.push(u); b.push(v) }
@@ -411,17 +478,19 @@
 /// such predictor gets a term for every category, as in R. Returns a dictionary:
 /// - coef: the estimates by name, e.g. `fit.coef.x1`, `fit.coef.at("feed: Compost")` (and
 ///   `fit.coef.intercept`);
-/// - summary: a frame with columns term, estimate, std-error, t-value and p-value
-///   (two-sided, from Student's t with n − k degrees of freedom);
+/// - summary: a frame with columns term, estimate, std-error, t-value, p-value
+///   (two-sided, from Student's t with n − k degrees of freedom), and ci-low and ci-high (a
+///   confidence interval at `level`);
 /// - r2, adj-r2: the (adjusted) coefficient of determination (`none` for a constant y
 ///   when there is an intercept, or a y of all zeros without one);
 ///   without an intercept they use the uncentred total sum of squares, as R does;
 /// - sigma: the residual standard error; n: the rows used.
-#let ols(t, y, ..xs, intercept: true) = {
+#let ols(t, y, ..xs, intercept: true, level: 0.95) = {
   expect-frame("ols", t)
   no-named("ols", xs)
   let xs = xs.pos()
   if type(intercept) != bool { fail("ols", "intercept must be true or false") }
+  expect-level("ols", level)
   if xs.len() == 0 { fail("ols", "name at least one predictor column, e.g. ols(t, \"y\", \"x\")") }
   expect-columns("ols", t, (y,) + xs)
   if y in xs { fail("ols", "a column is listed twice") }
@@ -517,14 +586,17 @@
   let r2 = if tss > 0 and not (intercept and y-constant) { 1 - rss / tss } else { none }
   let dof = if intercept { n - 1 } else { n }
   let tv = est.zip(se).map(((b, s)) => if s > 0 { b / s } else { none })
+  let q = t-quantile(1 - level, n - k)
   let summary = build("ols", (
     term: terms,
     estimate: est,
     std-error: se,
     t-value: tv,
     p-value: tv.map(v => if v == none { none } else { t-p-value(v, n - k) }),
+    ci-low: est.zip(se).map(((b, s)) => b - q * s),
+    ci-high: est.zip(se).map(((b, s)) => b + q * s),
   ), k)
-  for c in ("estimate", "std-error", "t-value", "p-value") { summary.schema.insert(c, float) }
+  for c in ("estimate", "std-error", "t-value", "p-value", "ci-low", "ci-high") { summary.schema.insert(c, float) }
   (
     coef: terms.zip(est).to-dict(),
     summary: summary,

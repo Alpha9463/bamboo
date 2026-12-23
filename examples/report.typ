@@ -45,8 +45,9 @@
 #let mean-of = bb.col(by-feed, "feed").zip(bb.col(by-feed, "mean")).to-dict()
 
 #let differ = bb.anova(plots, "growth", by: "feed")
-// compost minus liquid feed, in the order of the levels; the text turns it round
-#let feeds = bb.t-test(bb.filter(plots, `feed != "None"`), "growth", by: "feed")
+// each pair of feeds, the first minus the second in the order of the levels; the text turns it round
+#let pairs = bb.pairwise(plots, "growth", by: "feed")
+#let (none-compost, none-liquid, feeds) = bb.rows(pairs)
 
 // each feed is compared with the first of its levels, no feed
 #let feed-only = bb.ols(plots, "growth", "feed")
@@ -116,6 +117,8 @@ between its first and last height, divided by the weeks between them.
 
 Fed plots pulled ahead steadily (@charts). Growth differs between the three treatments
 (@growth; #box($F(#differ.df-between, #differ.df-within) = #two(differ.statistic)$), #bb.p-value(differ.p-value)).
+Compared in pairs, with p-values and intervals adjusted for the three comparisons, both feeds
+did better than none (compost #bb.p-value(none-compost.p-value), liquid feed #bb.p-value(none-liquid.p-value)).
 Which feed is better is not clear: liquid feed was ahead by
 #one(-feeds.estimate) cm a week, with a 95% confidence interval from #one(-feeds.ci-high) to
 #one(-feeds.ci-low) (#bb.p-value(feeds.p-value)).

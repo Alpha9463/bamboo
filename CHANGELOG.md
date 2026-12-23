@@ -13,8 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `table` takes `labels`, the header text or content for a column, e.g. `labels: (price: [Price (€)], r2: $R^2$)`, without renaming the column.
 - `table` can put a data bar beside its value instead of behind it: `bars: (units: (align: left))`, or `right`, `start` or `end`, with an optional `fill`.
 - `ols` takes text and boolean columns as predictors, with a term for each category but the first, e.g. `ols(plots, "growth", "feed")`; `levels` choose which comes first.
+- `pairwise` compares every pair of groups after an `anova`, with t-tests whose p-values allow for the number of comparisons (Holm's method, Bonferroni's or none) and confidence intervals.
+- `ols` gives confidence intervals: `ci-low` and `ci-high` columns at the end of its `summary`, at `level` (default 0.95). A table of the whole summary is two columns wider; `select` the columns to keep it as it was.
 - `p-value` writes p-values as papers do: `p-value(0.188)` in running text gives *p* = 0.188, or *p* < 0.001 for very small ones, and `format: (p-value: p-value())` formats a table column the same way, without the *p*.
 - An example report, linked from the README: from a messy CSV export to a finished two-page PDF.
+
+### Fixed
+
+- `t-test` says when values are too large to compare, instead of failing with an unclear error, and gives the right degrees of freedom for extremely small values.
 
 ## 0.3.0 - 2026-12-19
 

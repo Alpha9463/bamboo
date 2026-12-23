@@ -50,7 +50,7 @@
 #close(fit.adj-r2, 0.9983496811972383)
 #close(fit.sigma, 0.15365907428821446)
 #assert.eq(fit.n, 6)
-#assert.eq(bb.names(fit.summary), ("term", "estimate", "std-error", "t-value", "p-value"))
+#assert.eq(bb.names(fit.summary), ("term", "estimate", "std-error", "t-value", "p-value", "ci-low", "ci-high"))
 // p-values match SciPy's Student t (two-sided, n − k degrees of freedom)
 #let pv = bb.col(fit.summary, "p-value")
 #close(pv.at(0), 0.6220571358452299)
@@ -338,3 +338,57 @@
 #assert(catch(() => bb.ols(bb.mutate(used, g: "f"), "y", "f", "g")).contains("collinear"))
 #assert(catch(() => bb.ols(bb.mutate(used, id: `str(x)`), "y", "id")).contains("needs more complete rows (10) than terms (10)"))
 #assert(catch(() => bb.ols(bb.mutate(used, m: r => none), "y", "f", "m")).contains("complete rows (0)"))
+
+// confidence intervals of a fit, from SciPy's t quantiles
+#let near-all(got, want) = { for (g, w) in got.zip(want, exact: true) { assert(calc.abs(g - w) < 1e-9, message: repr(got)) } }
+#near-all(bb.col(cf.summary, "ci-low"), (0.0862318642174067, 0.6618045649700892, -1.3652151450958503, -1.2718094015295172))
+#near-all(bb.col(cf.summary, "ci-high"), (4.316694965050884, 1.6230734838103993, 2.0296053889982892, 2.442541108846589))
+#near-all(bb.col(bb.ols(ca, "y", "x", "f", level: 0.9).summary, "ci-low"), (0.5216823323813022, 0.7607499973644638, -1.0157791245778005, -0.889483488238979))
+#assert(catch(() => bb.ols(ca, "y", "x", level: 95)).contains("bamboo.ols: level must be"))
+
+// every pair of groups: values from SciPy's ttest_ind, and with the pooled variance by hand in NumPy
+#let pt = bb.from-cols((x: (3.1, 4.2, 5.0, 2.2, 6.5, 7.1, 5.9, 4.4, 4.0, 5.2, 3.8, 4.9, 9.9, none, none), g: ("a",) * 4 + ("b",) * 3 + ("c",) * 5 + (none, "a", "empty")))
+#let pw = bb.pairwise(pt, "x", by: "g")
+#assert.eq(bb.names(pw), ("group-1", "group-2", "estimate", "ci-low", "ci-high", "statistic", "df", "p-value"))
+#assert.eq((bb.col(pw, "group-1"), bb.col(pw, "group-2")), (("a", "a", "b"), ("b", "c", "c")))
+#near-all(bb.col(pw, "estimate"), (-2.875, -0.835, 2.04))
+#near-all(bb.col(pw, "statistic"), (-4.076920644783584, -1.2490658862645367, 4.685015164181177))
+#near-all(bb.col(pw, "df"), (4.525169396288701, 4.104177128562223, 4.273925697654514))
+#near-all(bb.col(pw, "p-value"), (0.024025483533183588, 0.27814251601176515, 0.024025483533183588)) // Holm: the first is raised to the one before it
+#near-all(bb.col(pw, "ci-low"), (-5.487281795754484, -3.4438256351487926, 0.3783789593572242))
+#near-all(bb.col(bb.pairwise(pt, "x", by: "g", adjust: "bonferroni"), "p-value"), (0.035300869298958995, 0.8344275480352954, 0.024025483533183588))
+#let raw = bb.pairwise(pt, "x", by: "g", adjust: none)
+#near-all(bb.col(raw, "p-value"), (0.011766956432986331, 0.27814251601176515, 0.008008494511061197))
+#near-all(bb.col(raw, "ci-low"), (-4.746480000964743, -2.6726189219236733, 0.8610038795813675))
+#let pp = bb.pairwise(pt, "x", by: "g", equal-var: true)
+#near-all(bb.col(pp, "p-value"), (0.005293212684623749, 0.1812086712893206, 0.019922786842573235))
+#near-all(bb.col(pp, "ci-low"), (-4.799264990692833, -2.5251013103105002, 0.20005074494667574))
+#assert.eq((bb.schema(pp).df, bb.col(pp, "df")), (float, (9.0, 9.0, 9.0)))
+// two groups: one comparison, the same as a t-test
+#let two = bb.filter(pt, `g in ("a", "b")`)
+#let (one, tt2) = (bb.rows(bb.pairwise(two, "x", by: "g")).first(), bb.t-test(two, "x", by: "g"))
+#for k in ("estimate", "ci-low", "ci-high", "statistic", "df", "p-value") { assert(calc.abs(one.at(k) - tt2.at(k)) < 1e-12) }
+// levels set the order and carry over; groups without spread have no p-value
+#let lv = bb.pairwise(bb.levels(two, g: ("b", "a")), "x", by: "g")
+#assert.eq((bb.col(lv, "group-1"), bb.levels(lv).group-1), (("b",), ("b", "a")))
+#let still = bb.pairwise(bb.from-cols((x: (1, 1, 2, 2, 3, 5), g: (1, 1, 2, 2, 3, 3))), "x", by: "g")
+#assert.eq(bb.rows(still).first().p-value, none)
+#assert.eq(bb.rows(still).first().ci-low, -1.0)
+#assert(bb.rows(still).last().p-value != none)
+#assert(catch(() => bb.pairwise(pt, "x")).contains("by must name the column"))
+#assert(catch(() => bb.pairwise(pt, "x", by: "g", adjust: "tukey")).contains("adjust must be \"holm\""))
+#assert(catch(() => bb.pairwise(pt, "x", by: "g", level: 1)).contains("bamboo.pairwise: level must be"))
+#assert(catch(() => bb.pairwise(bb.filter(pt, `g == "a"`), "x", by: "g")).contains("needs at least two groups"))
+#assert(catch(() => bb.pairwise(bb.from-cols((x: (1, 2, 3), g: ("a", "a", "b"))), "x", by: "g")).contains("at least two values in \"x\" of group \"b\""))
+// adjusted p-values stop at 1, and columns keep their type when nothing can be tested
+#let alike = bb.from-cols((x: (1, 2, 3, 1, 2, 3.1, 1, 2.1, 3), g: ("a",) * 3 + ("b",) * 3 + ("c",) * 3))
+#for a in ("holm", "bonferroni") { assert.eq(bb.col(bb.pairwise(alike, "x", by: "g", adjust: a), "p-value"), (1.0, 1.0, 1.0)) }
+#let none-vary = bb.schema(bb.pairwise(bb.from-cols((x: (1, 1, 2, 2), g: ("a", "a", "b", "b"))), "x", by: "g"))
+#assert.eq((none-vary.p-value, none-vary.statistic, none-vary.df), (float,) * 3)
+#assert.eq((bb.schema(perfect.summary).ci-low, bb.schema(perfect.summary).ci-high), (float, float))
+#assert(catch(() => bb.pairwise(pt, "x", by: "g", equal-var: 1)).contains("equal-var must be"))
+// the scale of the values doesn't matter, short of overflow
+#let scaled(k) = bb.t-test(bb.from-cols((x: (1, 2, 4, 5, 1, 9).map(v => v * k), g: ("a",) * 3 + ("b",) * 3)), "x", by: "g")
+#for k in (1e-90, 1e90) { for c in ("df", "statistic", "p-value") { assert(calc.abs(scaled(k).at(c) - scaled(1).at(c)) < 1e-9) } }
+#assert(catch(() => scaled(1e200)).contains("bamboo.t-test: values are too large"))
+#for e in (true, false) { assert(catch(() => bb.pairwise(bb.from-cols((x: (1e200, 2e200, 5e200, 9e200), g: ("a", "a", "b", "b"))), "x", by: "g", equal-var: e)).contains("bamboo.pairwise: values are too large")) }

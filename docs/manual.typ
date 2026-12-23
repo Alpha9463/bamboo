@@ -601,6 +601,21 @@ $infinity$ and $-infinity$) is missing:
   groups and more values than groups. When no group has any spread, `statistic` is infinite
   and `p-value` 0 if the means differ, and both are `none` if they don't.
 ]
+#fn("pairwise(t, col, by: none, adjust: \"holm\", equal-var: false, level: 0.95)")[
+  Which groups of `by` differ in a number column's mean, which `anova` doesn't say: a t-test of
+  every pair of groups. Returns a frame with a row per pair and columns `group-1`, `group-2`,
+  `estimate` (the first group's mean minus the second's), `ci-low`, `ci-high`, `statistic`,
+  `df` and `p-value`. Rows with a missing group or value are left out, and so are groups
+  with no values; every other group needs two. With 100 groups (4950 pairs) it takes about
+  half a minute.
+  - `adjust`: with many pairs some will differ by chance, so p-values are raised to allow for
+    it: by Holm's method (`"holm"`, as R does by default), by `"bonferroni"` (stricter), or not
+    at all (`none`). Unless it is `none`, the intervals are widened by Bonferroni's method, so
+    that all of them hold at once at `level`. As this is stricter than Holm's, an interval can
+    include 0 when its p-value is just below 0.05.
+  - `equal-var`: `false` for Welch's tests, or `true` to pool the variance of all the groups, as
+    `anova` does.
+]
 #fn("corr-test(t, x, y, method: \"pearson\", level: 0.95)")[
   Whether two number columns are correlated, over the rows where both are present: a
   dictionary with `estimate` (the correlation), `statistic` (t), `df` (n − 2), `p-value`
@@ -631,7 +646,12 @@ Price and units: $r = #calc.round(k.estimate, digits: 2)$ (95% CI
 #bb.p-value(k.p-value), n = #k.n.
 ```)
 
-#fn("ols(t, y, ..xs, intercept: true)")[
+#example(```
+#bb.table(bb.pairwise(sales, "units", by: "region"), digits: 1,
+  format: (p-value: bb.p-value()))
+```)
+
+#fn("ols(t, y, ..xs, intercept: true, level: 0.95)")[
   Fits `y` as a linear function of the predictors by least squares, using the rows where every
   value is present. A text or boolean predictor stands for its categories: each but the first
   gets a term, its difference from the first, named like `feed: Compost`. The first is the
@@ -640,9 +660,9 @@ Price and units: $r = #calc.round(k.estimate, digits: 2)$ (95% CI
   them text first, e.g. ``` mutate(year: `str(year)`)```. Returns a dictionary:
   - `coef`: estimates by name, e.g. `fit.coef.units`, `fit.coef.intercept` and
     `fit.coef.at("feed: Compost")`;
-  - `summary`: a frame with columns `term`, `estimate`, `std-error`, `t-value` and
-    `p-value` (two-sided, from Student's t with n − k degrees of freedom, as R and
-    statsmodels report);
+  - `summary`: a frame with columns `term`, `estimate`, `std-error`, `t-value`, `p-value`
+    (two-sided, from Student's t with n − k degrees of freedom, as R and statsmodels report),
+    and `ci-low` and `ci-high`, a confidence interval at `level`;
   - `r2`, `adj-r2`: the coefficient of determination and its adjusted form (`none` when `y`
     is constant and there is an intercept, or all zero without one). Without an intercept
     they use the uncentred total sum of squares, as R does;
