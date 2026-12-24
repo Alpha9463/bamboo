@@ -280,8 +280,10 @@
     let a = sample-of("t-test", col, k1, f1.cols.at(col))
     let b = sample-of("t-test", col, k2, f2.cols.at(col))
     let (se, df) = if equal-var {
-      let pooled = ((a.n - 1) * a.v + (b.n - 1) * b.v) / (a.n + b.n - 2)
-      (calc.sqrt(pooled * (1 / a.n + 1 / b.n)), a.n + b.n - 2)
+      let df = a.n + b.n - 2
+      // divided before adding, so the sum can't overflow
+      let pooled = (a.n - 1) / df * a.v + (b.n - 1) / df * b.v
+      (calc.sqrt(pooled * (1 / a.n + 1 / b.n)), df)
     } else { welch(a, b) }
     (a.m - b.m - mu, se, df, (k1, k2))
   }
@@ -355,7 +357,7 @@
   let kn = groups.len()
   if kn < 2 { fail("pairwise", "needs at least two groups with values in " + repr(col) + ", but " + repr(by) + " has " + str(kn)) }
   let within = groups.map(((_, s)) => s.n - 1).sum()
-  let pooled = groups.map(((_, s)) => (s.n - 1) * s.v).sum() / within
+  let pooled = groups.map(((_, s)) => (s.n - 1) / within * s.v).sum()
   let m = calc.quo(kn * (kn - 1), 2)
   let ci-level = if adjust == none { level } else { 1 - (1 - level) / m }
 

@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `t-test` says when values are too large to compare, instead of failing with an unclear error, and gives the right degrees of freedom for extremely small values.
+- `t-test` works for much larger values and says when they are too large to compare, instead of failing with an unclear error or giving a p-value of 1; it also gives the right degrees of freedom for very small values.
 
 ## 0.3.0 - 2026-12-19
 

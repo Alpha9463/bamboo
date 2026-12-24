@@ -667,7 +667,7 @@ Price and units: $r = #calc.round(k.estimate, digits: 2)$ (95% CI
     is constant and there is an intercept, or all zero without one). Without an intercept
     they use the uncentred total sum of squares, as R does;
   - `sigma`: the residual standard error; `n`: the number of rows used.
-  It fails when the predictors are collinear, when one has a single value and so nothing to compare, or
+  It fails when the predictors are collinear, when one has a single value (with an intercept), or
   when there are no more rows than terms.
 ]
 

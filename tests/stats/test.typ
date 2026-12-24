@@ -391,4 +391,11 @@
 #let scaled(k) = bb.t-test(bb.from-cols((x: (1, 2, 4, 5, 1, 9).map(v => v * k), g: ("a",) * 3 + ("b",) * 3)), "x", by: "g")
 #for k in (1e-90, 1e90) { for c in ("df", "statistic", "p-value") { assert(calc.abs(scaled(k).at(c) - scaled(1).at(c)) < 1e-9) } }
 #assert(catch(() => scaled(1e200)).contains("bamboo.t-test: values are too large"))
+// each group's variance fits here, but their sum doesn't
+#let near-limit(f, k) = f(bb.from-cols((x: (0, 1.4, 1, 2.4).map(v => v * k), g: ("a", "a", "b", "b"))), "x", by: "g", equal-var: true)
+#let (big, small) = (near-limit(bb.t-test, 1e154), near-limit(bb.t-test, 1))
+#for c in ("statistic", "p-value") {
+  close(big.at(c), small.at(c))
+  close(bb.col(near-limit(bb.pairwise, 1e154), c).first(), small.at(c))
+}
 #for e in (true, false) { assert(catch(() => bb.pairwise(bb.from-cols((x: (1e200, 2e200, 5e200, 9e200), g: ("a", "a", "b", "b"))), "x", by: "g", equal-var: e)).contains("bamboo.pairwise: values are too large")) }
