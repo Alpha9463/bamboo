@@ -1,7 +1,7 @@
 // A complete report made with bamboo: a messy CSV export in, a finished PDF out. Every result
 // in the text, tables and charts is worked out below from bamboo-trial.csv, which is made up.
 // In your own document, import the package as `#import "@preview/bamboo:<version>" as bb`; the
-// report needs a version newer than 0.3.0, for `ols-table` and text predictors in `ols`, among others.
+// report needs 0.4.0 or later, for `ols-table` and text predictors in `ols`, among others.
 #import "/src/lib.typ" as bb
 #import "@preview/lilaq:0.6.0" as lq
 

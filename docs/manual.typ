@@ -54,7 +54,7 @@ Import the package as a module. Several of its functions share names with Typst 
 (`filter`, `sort`, `table`), so importing them with `*` would hide those.
 
 ```typ
-#import "@preview/bamboo:0.3.0" as bb
+#import "@preview/bamboo:0.4.0" as bb
 
 #let sales = bb.read-csv(path("sales.csv"))
 ```
