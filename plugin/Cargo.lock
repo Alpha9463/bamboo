@@ -18,6 +18,7 @@ dependencies = [
  "ciborium",
  "csv",
  "regex",
+ "serde",
  "wasm-minimal-protocol",
 ]
 

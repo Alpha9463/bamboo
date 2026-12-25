@@ -42,9 +42,9 @@
 #v(1em)
 bamboo loads tabular data with real types, then filters, sorts, groups, joins, reshapes and
 summarises it, and hands the result to `table()` or to
-#link("https://typst.app/universe/package/lilaq")[Lilaq] plots. CSV parsing runs in a small
-Rust (WebAssembly) plugin, which also works in the typst.app web editor; everything else is
-plain Typst.
+#link("https://typst.app/universe/package/lilaq")[Lilaq] plots. CSV parsing and curve fitting run
+in a small Rust (WebAssembly) plugin, which also works in the typst.app web editor; everything
+else is plain Typst.
 
 #outline(depth: 1, indent: 1em)
 
@@ -116,7 +116,7 @@ resolved inside the package. The examples in this manual use a small file of mon
   takes the right-hand frame as its first argument.
 / Errors: name the function that failed, e.g. `bamboo.select: no column named "regoin"
   (columns: "date", "region", …)`.
-/ Statistics: `describe`, `corr`, `cov`, `ols`, `hist` and `box-stats` need finite numbers: they
+/ Statistics: `describe`, `corr`, `cov`, `ols`, `fit`, `hist` and `box-stats` need finite numbers: they
   reject infinity and NaN with an error naming the column. They compute with centred values,
   so data far from zero, such as years or timestamps, keeps its precision.
 / Size: all operations take time roughly proportional to the number of rows. At 100,000 rows,
@@ -685,6 +685,50 @@ $R^2 = #calc.round(fit.r2, digits: 3)$ from #fit.n rows.
 
 A fit slows down with the square of its terms: a column of 100 or more categories can take
 seconds.
+
+#fn("fit(t, formula, start: none, level: 0.95)")[
+  Fits a curve by least squares. The formula is a column, `~` and the curve, e.g.
+  `"y ~ a * exp(-b * x)"`. `start` names the parameters and gives each a value to search from;
+  the curve's other names are columns. Rows with a missing value are left out. Returns a
+  dictionary:
+  - `coef`, `summary`, `n`: as `ols` gives them, with a term per parameter. As in R's `nls` and
+    SciPy's `curve_fit`, the standard errors and intervals are approximate, and better the more
+    rows there are;
+  - `sigma`: the residual standard error, in the units of the column;
+  - `predict`: a function giving the curve's values for a number or an array of numbers (when
+    it uses one column), or for a frame with the columns it uses. Call it with brackets around
+    it: `(f.predict)(5)`. Where there is no value it gives NaN, a gap in a plot.
+  There is no R², which is misleading for curves.
+
+  The curve can use numbers, `+ - * / ^`, brackets, `pi`, and `exp`, `ln`, `log10`, `sqrt`, `abs`,
+  `pow(a, b)`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh` and `tanh`, with angles
+  in radians. Unlike other formulas it isn't Typst code. Put spaces around a minus, as `x-b` is
+  one name in Typst. `expr` passes in constants: ``` expr(`y ~ a * exp(-k * x) + base`, base: 5)```.
+
+  Good starting values matter: read them off a plot of the data. The search fails with an
+  explanation when it can't settle on a fit. It can also settle on one that is only the best
+  nearby, so always plot the curve over the data. A search that fails tries for longer, which
+  can take minutes with many rows and parameters; try a few hundred of the rows first. When $x$
+  is far from zero, as years are, subtract a typical value in the curve, e.g. `(year - 2010)`:
+  powers of large numbers lose precision.
+]
+
+#example(```
+#let cooling = bb.from-cols((
+  minutes: (0, 5, 10, 15, 20, 30, 40, 50, 60),
+  temp: (89.6, 74.1, 62.8, 53.0, 46.9, 36.1, 30.4, 26.0, 24.1),
+))
+#let curve = bb.fit(cooling, "temp ~ room + drop * exp(-k * minutes)",
+  start: (room: 20, drop: 70, k: 0.05))
+#bb.table(curve.summary, digits: 3, format: (p-value: bb.p-value()))
+The temperature gap halves every #calc.round(calc.ln(2) / curve.coef.k, digits: 1) minutes.
+
+#let x = range(61)
+#lq.diagram(width: 9cm, height: 4.5cm, xlabel: [Minutes], ylabel: [Temperature (°C)],
+  lq.scatter(..bb.col(cooling, ("minutes", "temp"))),
+  lq.plot(x, (curve.predict)(x), mark: none),
+)
+```)
 
 #fn("ols-table(..fits, headers: auto, labels: (:), digits: 3,\n  stars: (0.05, 0.01, 0.001), stats: (n: $n$, r2: $R^2$, adj-r2: [Adjusted $R^2$]),\n  note: auto, ..args)")[
   Shows fits from `ols` side by side, as papers do: a column per fit and a row per term, with

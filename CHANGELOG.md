@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- `fit` fits a curve by least squares, e.g. `fit(t, "y ~ a * exp(-b * x)", start: (a: 1, b: 0.1))`: the parameters with standard errors, p-values and confidence intervals, and `predict` for the curve's values, e.g. to plot it. It fails with an explanation when the search doesn't settle on a fit.
+
 ## 0.4.0 - 2026-12-24
 
 ### Added

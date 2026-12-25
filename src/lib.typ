@@ -8,3 +8,4 @@
 #import "agg.typ": count, sum, mean, weighted-mean, median, mode, quantile, var, sd, se, iqr, skew, kurtosis, ci-low, ci-high, cagr, min, max, n-unique, first, last, agg
 #import "output.typ": table, ols-table, number, percent, p-value, sparkline
 #import "stats.typ": describe, corr, cov, ols, t-test, chisq-test, anova, pairwise, corr-test, hist, box-stats
+#import "fit.typ": fit

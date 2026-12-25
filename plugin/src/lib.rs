@@ -1,4 +1,4 @@
-//! Typst plugin: parses CSV into typed columns.
+//! Typst plugin: parses CSV into typed columns, and fits curves (`fit.rs`).
 //!
 //! The parsing rules must stay identical to the pure-Typst engine in
 //! `src/load.typ`, which uses these regexes (`[0-9]`, not `\d`, because `\d`
@@ -30,6 +30,8 @@
 //! Row numbers in error messages count the header as row 1 and skip blank
 //! lines, because Typst's `csv()` gives the Typst engine no line positions.
 
+mod fit;
+
 use ciborium::Value;
 use std::borrow::Cow;
 #[cfg(target_arch = "wasm32")]
@@ -43,6 +45,59 @@ initiate_protocol!();
 #[wasm_func]
 pub fn read_csv(data: &[u8], opts: &[u8]) -> Result<Vec<u8>, String> {
     parse_csv(data, opts).map_err(|e| format!("bamboo.read-csv: {e}"))
+}
+
+/// Fits a curve. Input and output are CBOR: `[[formula, columns, parameters, constants], y]`,
+/// where the last three are arrays of name and value pairs and the parameters' values are the
+/// starting ones, gives `[parameters, their standard errors, sigma]`.
+#[cfg_attr(target_arch = "wasm32", wasm_func)]
+pub fn fit_curve(input: &[u8]) -> Result<Vec<u8>, String> {
+    let (curve, y): (Curve, Vec<f64>) = decode(input)?;
+    let f = curve
+        .with(|model, names, cols, start| fit::fit(model, names, cols, &y, start))
+        .map_err(|e| format!("bamboo.fit: {e}"))?;
+    encode(&(f.params, f.errors, f.sigma))
+}
+
+/// A curve's values: `[curve as in fit_curve, number of rows]` gives an array of numbers, NaN
+/// where the curve has no value.
+#[cfg_attr(target_arch = "wasm32", wasm_func)]
+pub fn curve_values(input: &[u8]) -> Result<Vec<u8>, String> {
+    let (curve, n): (Curve, usize) = decode(input)?;
+    encode(&curve.with(|model, _, cols, params| Ok(model.values(cols, n, params)))?)
+}
+
+type Named<T> = Vec<(String, T)>;
+
+/// A formula, and its columns, parameters and constants by name.
+#[derive(serde::Deserialize)]
+struct Curve(String, Named<Vec<f64>>, Named<f64>, Named<f64>);
+
+impl Curve {
+    fn with<T>(
+        self,
+        f: impl FnOnce(&fit::Model, &fit::Names, &[Vec<f64>], &[f64]) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let Curve(src, cols, params, constants) = self;
+        let (col_names, cols): (Vec<_>, Vec<_>) = cols.into_iter().unzip();
+        let (param_names, params): (Vec<_>, Vec<_>) = params.into_iter().unzip();
+        let names = fit::Names {
+            cols: &col_names,
+            params: &param_names,
+            constants: &constants,
+        };
+        f(&fit::Model::parse(&src, &names)?, &names, &cols, &params)
+    }
+}
+
+fn decode<T: serde::de::DeserializeOwned>(input: &[u8]) -> Result<T, String> {
+    ciborium::from_reader(input).map_err(|e| e.to_string())
+}
+
+fn encode<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    ciborium::into_writer(value, &mut out).map_err(|e| e.to_string())?;
+    Ok(out)
 }
 
 /// Column kinds, in inference order: the first kind every present value parses as wins.

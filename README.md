@@ -9,8 +9,8 @@
 
 Typed data frames for Typst: load CSV data with real types, filter, sort, group and join it,
 then hand the result to `table()` or [Lilaq](https://typst.app/universe/package/lilaq) plots.
-CSV parsing runs in a small Rust (WebAssembly) plugin, which also works in the typst.app
-web editor; everything else is plain Typst.
+CSV parsing and curve fitting run in a small Rust (WebAssembly) plugin, which also works in the
+typst.app web editor; everything else is plain Typst.
 
 ## Usage
 
@@ -61,7 +61,7 @@ What it covers:
   pivoting follow that order (and `value-counts` within equal counts); `cut` bins get one automatically.
 - **Statistics:** `describe` (also per group), `corr` (Pearson or Spearman), `cov`, `ols`
   (least squares on number and text columns, with standard errors, p-values and R²;
-  `ols-table` shows models side by side), `t-test`, `anova`, `pairwise` comparisons, `chisq-test` and `corr-test`
+  `ols-table` shows models side by side), `fit` (curves such as `"y ~ a * exp(-b * x)"`), `t-test`, `anova`, `pairwise` comparisons, `chisq-test` and `corr-test`
   (with p-values and confidence intervals), and aggregations for standard errors, confidence
   intervals, skewness, kurtosis and growth rates.
 - **Output:** `table` renders a frame, with number formats (`number(thousands: ",")`,

@@ -97,7 +97,7 @@ Checked in review:
 
 - Every bug fix comes with a test that fails without the fix.
 - Each tytanic test lives in its own folder under `tests/`. Use compile-only tests with `assert` for logic. Use `assert-panic` and `catch` to check error messages.
-- Anything the Rust plugin computes must also have a pure-Typst path. Tests must show both give identical results.
+- Anything the Rust plugin computes must also have a pure-Typst path. Tests must show both give identical results. The exception is `fit`: a search has to survive errors such as a division by zero, which stop a Typst document, so its tests compare with NIST and SciPy instead.
 - Rust unit tests live next to the code in `plugin/src/` and run with `just test`.
 
 ## Performance rules for Typst code

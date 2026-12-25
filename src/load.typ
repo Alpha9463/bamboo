@@ -1,6 +1,6 @@
 #import "frame.typ": fail, make, type-name, midnight, near-names, column-list
 
-#let csv-plugin = plugin("bamboo.wasm")
+#let wasm-plugin = plugin("bamboo.wasm")
 
 #let kinds = (int: int, float: float, bool: bool, date: datetime, datetime: datetime, str: str)
 
@@ -159,7 +159,7 @@
 // Plugin engine: dates arrive as day offsets and datetimes as second offsets from the epoch.
 #let parse-plugin(data, delimiter, na, forced, trim, thousands, decimal, date-format) = {
   let opts = (delimiter: delimiter, na: na, types: forced, trim: trim, thousands: thousands, decimal: decimal, date-format: date-format)
-  let out = cbor(csv-plugin.read_csv(data, cbor.encode(opts)))
+  let out = cbor(wasm-plugin.read_csv(data, cbor.encode(opts)))
   out.cols = out.cols.zip(out.types).map(((c, kind)) => {
     if kind == "date" { c.map(v => if v == none { none } else { epoch-date + duration(days: v) }) }
     else if kind == "datetime" { c.map(v => if v == none { none } else { epoch-time + duration(seconds: v) }) }
