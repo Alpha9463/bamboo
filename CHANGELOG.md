@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `fit` fits a curve by least squares, e.g. `fit(t, "y ~ a * exp(-b * x)", start: (a: 1, b: 0.1))`: the parameters with standard errors, p-values and confidence intervals, and `predict` for the curve's values, e.g. to plot it. It fails with an explanation when the search doesn't settle on a fit.
+- The manual has a "Which function do I need?" chapter: functions by task, and how to choose a statistical test.
 
 ## 0.4.0 - 2026-12-24
 

@@ -31,6 +31,28 @@
   body
 })
 
+// A finder table: what the reader wants, what to use, and the section describing it. Function
+// names in the second column must exist, so a renamed function stops the manual's build.
+#let finder(..rows) = {
+  set par(justify: false)
+  show table.cell.where(x: 1): it => {
+    show raw: r => {
+      assert(r.text.ends-with(":") or r.text in dictionary(bb), message: "no function " + r.text)
+      r
+    }
+    it
+  }
+  table(columns: (1fr, auto, auto), stroke: none, inset: (x: 4pt, y: 3.2pt),
+    table.header([*You want to …*], [*Use*], [*Section*]),
+    table.hline(stroke: 0.5pt),
+    ..rows.pos().map(row => if type(row) == str {
+      (table.cell(colspan: 3, inset: (top: 8pt), strong(row)),)
+    } else {
+      let (want, use, section) = row
+      (want, use, context link(section, numbering("1", ..counter(heading).at(section))))
+    }).flatten())
+}
+
 #align(center)[
   #text(28pt, weight: "bold")[bamboo]
   #v(-0.6em)
@@ -76,6 +98,86 @@ resolved inside the package. The examples in this manual use a small file of mon
 )
 #bb.table(summary)
 ```)
+
+= Which function do I need?
+
+#finder(
+  "Load and look",
+  ([read a CSV file, whatever its delimiter, decimal separator or date format], [`read-csv`], <loading>),
+  ([use JSON or YAML data, or values typed in the document], [`from-rows`, `from-cols`], <loading>),
+  ([check that each column got the right type], [`schema`], <inspecting>),
+  ([get an overview of every column], [`describe`], <statistics>),
+  ([see which values a column holds, and how often], [`value-counts`], <cleaning>),
+  "Clean",
+  ([make different spellings of a value the same], [`replace`], <cleaning>),
+  ([split a text column, such as "Smith, John"], [`separate`], <cleaning>),
+  ([remove duplicate rows], [`distinct`], <cleaning>),
+  ([leave out rows with missing values], [`drop-missing`], <cleaning>),
+  ([put a fixed value where one is missing], [`fill-missing`], <cleaning>),
+  ([fill gaps from the rows around them], [`fill-forward`, `fill-backward`, `interpolate`], <windows>),
+  "Choose and calculate",
+  ([keep the rows that meet a condition], [`filter`], <transforming>),
+  ([keep, remove or rename columns], [`select`, `drop`, `rename`], <transforming>),
+  ([work out a new column from others], [`mutate`], <transforming>),
+  ([find the highest or lowest rows, overall or per group], [`sort`, then `head`], <transforming>),
+  ([sort text in your own order, such as S, M, L], [`levels`], <transforming>),
+  ([put numbers into bins], [`cut` (your edges), `qcut` (equal counts)], <windows>),
+  ([turn dates into months, quarters or weeks], [`period`], <windows>),
+  "Summarise and combine",
+  ([get one row per group, with totals or means], [`group-by`], <grouping>),
+  ([keep every row and add its group's total], [`mutate` with `by:`], <transforming>),
+  ([turn values into columns, as a spreadsheet's pivot table], [`pivot`], <reshaping>),
+  ([turn columns into rows], [`unpivot`], <reshaping>),
+  ([add columns from another table by a shared key], [`join`], <reshaping>),
+  ([put tables with the same columns under each other], [`concat`], <reshaping>),
+  ([add rows for months or groups that have none], [`complete`], <reshaping>),
+  "Compare rows",
+  ([keep a running total], [`cumsum`], <windows>),
+  ([see the change from the row before], [`diff`, `pct-change`], <windows>),
+  ([smooth a bumpy series], [`rolling`, `ewm`], <windows>),
+  ([rank values, or give each as a share of the total], [`rank`, `share`], <windows>),
+  "Show",
+  ([put a frame in the document], [`table`], <tables>),
+  ([write numbers as money, p-values or percentages], [`number`, `percent`, `p-value`], <tables>),
+  ([add a row of totals], [`table` with `totals:`], <tables>),
+  ([use a column's values in your text or code], [`col`], <inspecting>),
+  ([plot columns, or one series per group], [`col`, `split`], <charts>),
+  ([show how values are spread], [`hist`, `box-stats`], <charts>),
+  ([show regressions side by side], [`ols-table`], <statistics>),
+)
+
+== Choosing a statistical test
+
+#finder(
+  "Compare means",
+  ([compare a mean with a known value], [`t-test` with `mu:`], <statistics>),
+  ([compare the same subjects before and after], [`t-test` on the differences], <statistics>),
+  ([compare two separate groups], [`t-test` with `by:`], <statistics>),
+  ([compare three or more groups], [`anova`, then `pairwise` for which ones differ], <statistics>),
+  ([say how precise a mean is], [`ci-low` and `ci-high`, in `group-by`], <grouping>),
+  "Look for a relationship",
+  ([check whether two category columns are related, or a percentage differs between groups], [`chisq-test`], <statistics>),
+  ([check whether two number columns rise and fall together], [`corr-test`], <statistics>),
+  ([scan many number columns for correlations], [`corr`], <statistics>),
+  ([estimate how a number depends on one or more columns, in a straight line], [`ols`], <statistics>),
+  ([fit a curve whose formula you know], [`fit`], <statistics>),
+)
+
+Before relying on a result:
+- These tests assume that rows are independent. Repeated measurements of one subject aren't:
+  average them first, or test the differences (`pivot` puts before and after side by side).
+- `t-test`, `anova` and `pairwise` compare means, which a few extreme values can dominate in a
+  small sample. Look at the data with `box-stats` first.
+- `anova` also assumes that the groups have a similar spread. If they don't, especially when their
+  sizes differ, use `pairwise` alone, which doesn't assume it.
+- `chisq-test` needs a row per observation, not a table of counts. It is approximate: as a rule of
+  thumb, each combination should be expected at least about five times if the columns were
+  unrelated. Merge rare categories first.
+- For a relationship that rises or falls steadily but not in a straight line, give `corr-test`
+  `method: "spearman"`.
+- A small p-value says that a result at least this strong would be rare if there were really no
+  difference or relationship, not that the effect is large. Report the estimate and its confidence
+  interval too, where the test gives them.
 
 = Concepts
 
@@ -125,7 +227,7 @@ resolved inside the package. The examples in this manual use a small file of mon
   Show summaries rather than whole tables: laying out thousands of table rows
   is slow in any Typst document.
 
-= Loading and creating frames
+= Loading and creating frames <loading>
 
 #fn("read-csv(source, schema: (:), na: (\"\", \"NA\"), delimiter: \",\", trim: false,\n  thousands: none, decimal: \".\", date-format: none, skip: 0, comment: none,\n  header: true, names: none, engine: \"plugin\")")[
   Reads CSV data with a header row and detects each column's type, trying in order: `int`,
@@ -182,7 +284,7 @@ resolved inside the package. The examples in this manual use a small file of mon
 #bb.table(t)
 ```)
 
-= Inspecting frames
+= Inspecting frames <inspecting>
 
 #fn("names(t)  schema(t)  nrow(t)  is-frame(x)")[
   Column names (in order), column types (a dictionary), the number of rows, and whether a
@@ -203,7 +305,7 @@ resolved inside the package. The examples in this manual use a small file of mon
 #bb.nrow(sales) rows; first region: #bb.col(sales, "region").first()
 ```)
 
-= Transforming frames
+= Transforming frames <transforming>
 
 #fn("pipe(t, ..steps)")[Applies steps in order and checks each returns a frame.]
 #fn("select(t, ..names, types: none, matches: none)  drop(t, ..names, types: none,\n  matches: none)")[
@@ -271,7 +373,7 @@ resolved inside the package. The examples in this manual use a small file of mon
 ))
 ```)
 
-= Running totals, ranks and windows
+= Running totals, ranks and windows <windows>
 
 Column operations are values for `mutate` that see a whole column at once, in row order (sort
 first), and give one value per row. With `mutate(by: …)` they restart for each group.
@@ -328,7 +430,7 @@ first), and give one value per row. With `mutate(by: …)` they restart for each
 ), digits: 1)
 ```)
 
-= Cleaning
+= Cleaning <cleaning>
 
 #fn("drop-missing(t, ..names)")[
   Removes the rows with a missing value in any of the named columns (all columns by default).
@@ -384,7 +486,7 @@ first), and give one value per row. With `mutate(by: …)` they restart for each
 ), digits: 2)
 ```)
 
-= Grouping and aggregating
+= Grouping and aggregating <grouping>
 
 #fn("group-by(t, ..keys, ..aggs)")[
   Computes one row per combination of the key columns, with one column per named
@@ -444,7 +546,7 @@ $infinity$ and $-infinity$) is missing:
 ), digits: 2)
 ```)
 
-= Reshaping and joining
+= Reshaping and joining <reshaping>
 
 #fn("pivot(t, ..index, columns: none, value: none, fill: none, totals: false,\n  normalize: none)")[
   Spreads long data into a wide table: one row per combination of the `index` columns, one
@@ -545,7 +647,7 @@ $infinity$ and $-infinity$) is missing:
 ))
 ```)
 
-= Statistics
+= Statistics <statistics>
 
 #fn("describe(t, ..names, by: none)")[
   Summary statistics, one row per column (all columns by default): type, count of present and
@@ -764,7 +866,7 @@ The temperature gap halves every #calc.round(calc.ln(2) / curve.coef.k, digits: 
 )
 ```)
 
-= Tables
+= Tables <tables>
 
 #fn("table(t, format: (:), digits: none, labels: (:), max-rows: 50, totals: none,\n  group: none, highlight: (:), bars: (:), bar-width: 2.5cm, sparklines: (:), scale: (:),\n  scale-range: \"column\", icons: (:), header-groups: (:), subtotals: none,\n  merge: (), row-fill: none, striped: false, top: (:), bottom: (:), ..args)")[
   Renders a frame with Typst's `table()`; the header repeats on every page.
@@ -917,7 +1019,7 @@ The temperature gap halves every #calc.round(calc.ln(2) / curve.coef.k, digits: 
 )
 ```)
 
-= Charts
+= Charts <charts>
 
 bamboo shapes the data and a plotting package draws it. The examples here use
 #link("https://typst.app/universe/package/lilaq")[Lilaq], imported with
