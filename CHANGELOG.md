@@ -5,14 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
-
-### Added
-
-- `fit` fits a curve by least squares, e.g. `fit(t, "y ~ a * exp(-b * x)", start: (a: 1, b: 0.1))`: the parameters with standard errors, p-values and confidence intervals, and `predict` for the curve's values, e.g. to plot it. It fails with an explanation when the search doesn't settle on a fit.
-- The manual has a "Which function do I need?" chapter: functions by task, and how to choose a statistical test.
-
-## 0.4.0 - 2026-12-24
+## 0.4.0 - 2026-12-26
 
 ### Added
 
@@ -23,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pairwise` compares every pair of groups after an `anova`, with t-tests whose p-values allow for the number of comparisons (Holm's method, Bonferroni's or none) and confidence intervals.
 - `ols` gives confidence intervals: `ci-low` and `ci-high` columns at the end of its `summary`, at `level` (default 0.95). A table of the whole summary is two columns wider; `select` the columns to keep it as it was.
 - `p-value` writes p-values as papers do: `p-value(0.188)` in running text gives *p* = 0.188, or *p* < 0.001 for very small ones, and `format: (p-value: p-value())` formats a table column the same way, without the *p*.
+- `fit` fits a curve by least squares, e.g. `fit(t, "y ~ a * exp(-b * x)", start: (a: 1, b: 0.1))`: the parameters with standard errors, p-values and confidence intervals, and `predict` for the curve's values, e.g. to plot it. It fails with an explanation when the search doesn't settle on a fit.
+- The manual has a "Which function do I need?" chapter: functions by task, and how to choose a statistical test.
 - An example report, linked from the README: from a messy CSV export to a finished two-page PDF.
 
 ### Fixed

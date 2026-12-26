@@ -136,4 +136,5 @@ The plugin runs inside Typst's WebAssembly interpreter, including in the typst.a
 
 - Add user-facing changes under `Unreleased` in `CHANGELOG.md`, in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) style.
 - Releases follow [Semantic Versioning](https://semver.org). Pushing a tag `vX.Y.Z` that matches `version` in `typst.toml` runs the release workflow.
+- When raising the version, also change it in the README's GitHub links (`blob/vX.Y.Z/…`). Universe's package check fails on links to `main`.
 - Before the first release, set the repository variable `REGISTRY_FORK` (your fork of typst/packages) and the secret `REGISTRY_TOKEN` (a token that can push to that fork). Until `REGISTRY_FORK` is set, the workflow builds the release but doesn't publish it.
